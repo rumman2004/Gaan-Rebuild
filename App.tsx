@@ -1,20 +1,251 @@
-import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+/**
+ * App.tsx — Gaan Mobile entry point.
+ *
+ * Boot sequence:
+ *  1. SplashScreen.preventAutoHideAsync() (module-level, before any render).
+ *  2. Inner mounts → useBootstrap runs all service initialisers in order.
+ *  3. When session is loaded AND bootstrap is done, the splash is hidden.
+ *  4. If session.mode is null or freshInstall → OnboardingScreen.
+ *  5. Otherwise → RootNavigator (the full shell).
+ *
+ * Global overlays (always rendered on top of everything):
+ *   NowPlayingModal · AudioModals · AccountModals · DialogModal
+ *   PlaylistPickerModal · ContextMenuSheet · Toasts · StartupIntro
+ *
+ * Deep-link scheme handled:
+ *   gaan://oauth/callback?token=…  → finishGoogleSignIn
+ *   gaan://room/<code>             → handleRoomInviteCode
+ *   bytune://room/<code>           → handleRoomInviteCode
+ *   file/content URIs              → handleIncomingFileUris
+ */
 
-export default function App() {
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Platform, StyleSheet, View } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import * as SplashScreen from "expo-splash-screen";
+import * as Linking from "expo-linking";
+import * as NavigationBar from "expo-navigation-bar";
+import { StatusBar } from "expo-status-bar";
+
+import { useTheme } from "./src/theme";
+import { ErrorBoundary } from "./src/components/ErrorBoundary";
+import { RootNavigator } from "./src/navigation/RootNavigator";
+import { OnboardingScreen } from "./src/screens/OnboardingScreen";
+import { NowPlayingModal } from "./src/components/NowPlayingModal";
+import { OutputRouteModal } from "./src/components/AudioModals";
+import { AccountModals } from "./src/components/AccountModals";
+import { DialogModal } from "./src/components/DialogModal";
+import { PlaylistPickerModal } from "./src/components/PlaylistPickerModal";
+import { ContextMenuSheet } from "./src/components/ContextMenuSheet";
+import { Toasts } from "./src/components/Toasts";
+import { StartupIntro } from "./src/components/StartupIntro";
+import { PoTokenHost } from "./src/components/PoTokenHost";
+import { SpotifyLoginWebView } from "./src/components/SpotifyLoginWebView";
+
+import { useSession, watchSession } from "./src/store/session";
+
+/* services */
+import { initializeOwner } from "./src/services/storage";
+import { watchSpotify } from "./src/store/spotify";
+import { listenForDownloadProgress } from "./src/services/downloadsOrchestrator";
+import { listenForRooms, handleRoomInviteCode } from "./src/services/roomsController";
+import { watchSyncRestores } from "./src/services/syncRestore";
+import { engineBoot } from "./src/services/audio";
+import { initAutoplay } from "./src/services/autoplay";
+import {
+  checkInitialAudioFileLaunch,
+  handleIncomingFileUris,
+  isIncomingAudioLink,
+} from "./src/services/localLibrary";
+import { finishGoogleSignIn } from "./src/services/auth";
+
+/* Keep the native splash on screen until we explicitly hide it */
+SplashScreen.preventAutoHideAsync().catch(() => {/* already hidden */});
+
+/* ─── themed status/nav bar ─────────────────────────────────────────────── */
+
+function ThemedStatusBar() {
+  const theme = useTheme();
+  const dark = theme.isDark;
+
+  useEffect(() => {
+    if (Platform.OS === "android") {
+      NavigationBar.setStyle?.(dark ? "light" : "dark");
+    }
+  }, [dark]);
+
+  return <StatusBar style={dark ? "light" : "dark"} />;
+}
+
+/* ─── deep-link handler ─────────────────────────────────────────────────── */
+
+function useDeepLinks() {
+  const handleUrl = useCallback(async (url: string) => {
+    if (!url) return;
+
+    // Google OAuth callback: gaan://oauth/callback?token=…
+    if (url.startsWith("gaan://oauth/callback")) {
+      const parsed = Linking.parse(url);
+      const token = parsed.queryParams?.token;
+      if (typeof token === "string" && token) {
+        await finishGoogleSignIn(token);
+      }
+      return;
+    }
+
+    // Room invite: gaan://room/<code> or bytune://room/<code>
+    const roomMatch = url.match(/^(?:gaan|bytune):\/\/room\/([^/?#]+)/);
+    if (roomMatch) {
+      await handleRoomInviteCode(roomMatch[1]);
+      return;
+    }
+
+    // Audio file / content URI
+    if (isIncomingAudioLink(url)) {
+      await handleIncomingFileUris([url]);
+      return;
+    }
+  }, []);
+
+  useEffect(() => {
+    // Handle URL that launched the app (cold start)
+    Linking.getInitialURL().then((url) => {
+      if (url) handleUrl(url);
+    });
+
+    // Handle URLs while the app is already running (hot start)
+    const sub = Linking.addEventListener("url", ({ url }) => handleUrl(url));
+    return () => sub.remove();
+  }, [handleUrl]);
+}
+
+/* ─── bootstrap ─────────────────────────────────────────────────────────── */
+
+function useBootstrap(onReady: () => void) {
+  const ranRef = useRef(false);
+
+  useEffect(() => {
+    if (ranRef.current) return;
+    ranRef.current = true;
+
+    const cleanups: Array<() => void> = [];
+
+    (async () => {
+      try {
+        // 1. Owner / storage must be first
+        await initializeOwner();
+
+        // 2. Session & Spotify reactors
+        const unSession = watchSession();
+        const unSpotify  = watchSpotify();
+        if (typeof unSession === "function") cleanups.push(unSession);
+        if (typeof unSpotify  === "function") cleanups.push(unSpotify);
+
+        // 3. Background listeners
+        const unDownloads = listenForDownloadProgress();
+        const unRooms     = listenForRooms();
+        const unSync      = watchSyncRestores();
+        if (typeof unDownloads === "function") cleanups.push(unDownloads);
+        if (typeof unRooms     === "function") cleanups.push(unRooms);
+        if (typeof unSync      === "function") cleanups.push(unSync);
+
+        // 4. Audio engine (async, non-blocking after setup)
+        await engineBoot();
+
+        // 5. Autoplay and local-library check
+        initAutoplay();
+        await checkInitialAudioFileLaunch();
+      } catch (err) {
+        // Boot errors are logged but must not crash the UI
+        console.error("[Gaan] Bootstrap error:", err);
+      } finally {
+        onReady();
+      }
+    })();
+
+    return () => {
+      cleanups.forEach((fn) => fn());
+    };
+    // onReady is stable (useCallback in Inner)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
+/* ─── onboarding gate ───────────────────────────────────────────────────── */
+
+function OnboardingGate({ children }: { children: React.ReactNode }) {
+  const { mode, freshInstall, loaded } = useSession();
+
+  if (!loaded) return null;
+  if (mode === null || freshInstall) return <OnboardingScreen />;
+  return <>{children}</>;
+}
+
+/* ─── inner app ─────────────────────────────────────────────────────────── */
+
+function Inner() {
+  const [booted, setBooted] = useState(false);
+  const [introDone, setIntroDone] = useState(false);
+  const session = useSession();
+
+  const handleReady = useCallback(() => setBooted(true), []);
+  useBootstrap(handleReady);
+  useDeepLinks();
+
+  /* Hide native splash once we have session data AND audio engine is ready */
+  useEffect(() => {
+    if (booted && session.loaded) {
+      SplashScreen.hideAsync().catch(() => {/* noop */});
+    }
+  }, [booted, session.loaded]);
+
   return (
-    <View style={styles.container}>
-      <Text>Open up App.tsx to start working on your app!</Text>
-      <StatusBar style="auto" />
+    <View style={styles.fill}>
+      <ThemedStatusBar />
+
+      {/* Hidden utility layers */}
+      <PoTokenHost />
+      <SpotifyLoginWebView />
+
+      {/* Main content — gated behind session load + onboarding */}
+      {booted ? (
+        <OnboardingGate>
+          <RootNavigator />
+        </OnboardingGate>
+      ) : null}
+
+      {/* Global overlays — always rendered so stores can open them */}
+      <NowPlayingModal />
+      <OutputRouteModal />
+      <AccountModals />
+      <DialogModal />
+      <PlaylistPickerModal />
+      <ContextMenuSheet />
+      <Toasts />
+
+      {/* Startup chime + animation overlay (shown once per session) */}
+      {booted && !introDone ? (
+        <StartupIntro onDone={() => setIntroDone(true)} />
+      ) : null}
     </View>
   );
 }
 
+/* ─── root ───────────────────────────────────────────────────────────────── */
+
+export default function App() {
+  return (
+    <GestureHandlerRootView style={styles.fill}>
+      <SafeAreaProvider>
+        <ErrorBoundary>
+          <Inner />
+        </ErrorBoundary>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  fill: { flex: 1 },
 });

@@ -1,0 +1,249 @@
+/**
+ * Gesture-Driven SeekBar & VolumeSlider — ported from SOURCE src/components/Controls.tsx.
+ * Uses react-native-gesture-handler Pan + Tap gestures over a 44pt touch target, displays
+ * buffered progress bar and scrub time tooltip while dragging, and toggles remaining duration on tap.
+ */
+import React, { useRef, useState } from "react";
+import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import * as Haptics from "expo-haptics";
+import { Volume1, Volume2, VolumeX } from "lucide-react-native";
+import { usePlayer } from "../store/player";
+import { TOUCH_TARGET_MIN, useTheme } from "../theme";
+import { fmtTime } from "../utils/format";
+
+export function SeekBar({
+  large = false,
+  lightOnDark = false,
+}: {
+  large?: boolean;
+  lightOnDark?: boolean;
+}) {
+  const theme = useTheme();
+  const position = usePlayer((s) => s.position);
+  const duration = usePlayer((s) => s.duration);
+  const buffered = usePlayer((s) => s.buffered);
+  const seek = usePlayer((s) => s.seek);
+
+  const [dragValue, setDragValue] = useState<number | null>(null);
+  const [showRemaining, setShowRemaining] = useState(false);
+  const trackWidthRef = useRef(1);
+
+  const known = duration > 0;
+  const max = known ? duration : 1;
+  const shown = dragValue ?? (known ? Math.min(position, max) : position);
+  const pct = known ? Math.min(1, Math.max(0, shown / max)) : 0;
+  const bufPct = Math.min(1, Math.max(buffered, pct));
+
+  const valueAt = (x: number): number => {
+    const w = Math.max(1, trackWidthRef.current);
+    const ratio = Math.min(1, Math.max(0, x / w));
+    return ratio * max;
+  };
+
+  const pan = Gesture.Pan()
+    .runOnJS(true)
+    .enabled(known)
+    .activeOffsetX([-3, 3])
+    .onBegin((e) => {
+      void Haptics.selectionAsync().catch(() => undefined);
+      setDragValue(valueAt(e.x));
+    })
+    .onUpdate((e) => {
+      setDragValue(valueAt(e.x));
+    })
+    .onEnd((e) => {
+      const target = valueAt(e.x);
+      setDragValue(null);
+      seek(Math.min(target, max));
+    })
+    .onFinalize(() => {
+      setDragValue((cur) => {
+        if (cur !== null) seek(Math.min(cur, max));
+        return null;
+      });
+    });
+
+  const tap = Gesture.Tap()
+    .runOnJS(true)
+    .enabled(known)
+    .onEnd((e) => {
+      void Haptics.selectionAsync().catch(() => undefined);
+      seek(Math.min(valueAt(e.x), max));
+    });
+
+  const gesture = Gesture.Race(pan, tap);
+
+  const onTrackLayout = (e: LayoutChangeEvent) => {
+    trackWidthRef.current = Math.max(1, e.nativeEvent.layout.width);
+  };
+
+  const fgColor = lightOnDark ? "rgba(255,255,255,0.68)" : theme.inkDim;
+  const activeColor = lightOnDark ? "#ffffff" : theme.primary;
+  const railColor = lightOnDark ? "rgba(255,255,255,0.18)" : theme.inkGhost;
+  const bufColor = lightOnDark ? "rgba(255,255,255,0.34)" : theme.hairlineStrongColor;
+
+  return (
+    <View style={{ width: "100%" }}>
+      <GestureDetector gesture={gesture}>
+        <View
+          onLayout={onTrackLayout}
+          accessibilityRole="adjustable"
+          accessibilityLabel="Seek playback position"
+          style={styles.touchArea}
+        >
+          <View style={[styles.rail, { height: large || dragValue !== null ? 6 : 4, backgroundColor: railColor }]}>
+            <View style={[styles.fill, { width: `${bufPct * 100}%`, backgroundColor: bufColor }]} />
+            <View style={[styles.fill, { width: `${pct * 100}%`, backgroundColor: activeColor }]} />
+          </View>
+          {known && (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.thumb,
+                {
+                  width: dragValue !== null ? 16 : large ? 13 : 11,
+                  height: dragValue !== null ? 16 : large ? 13 : 11,
+                  borderRadius: 8,
+                  backgroundColor: activeColor,
+                  left: `${pct * 100}%`,
+                  marginLeft: -(dragValue !== null ? 8 : large ? 6.5 : 5.5),
+                },
+              ]}
+            />
+          )}
+        </View>
+      </GestureDetector>
+      <View style={styles.timesRow}>
+        <Text style={[styles.timeText, { color: fgColor }]}>{fmtTime(shown)}</Text>
+        <Pressable onPress={() => setShowRemaining((v) => !v)} hitSlop={12}>
+          <Text style={[styles.timeText, { color: fgColor }]}>
+            {showRemaining ? `-${fmtTime(Math.max(0, duration - shown))}` : fmtTime(duration)}
+          </Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+export function VolumeRow({ lightOnDark = false }: { lightOnDark?: boolean }) {
+  const theme = useTheme();
+  const volume = usePlayer((s) => s.volume);
+  const muted = usePlayer((s) => s.muted);
+  const setVolume = usePlayer((s) => s.setVolume);
+  const toggleMute = usePlayer((s) => s.toggleMute);
+  const widthRef = useRef(1);
+  const pct = muted ? 0 : volume;
+
+  const updateAt = (x: number) => {
+    const ratio = Math.min(1, Math.max(0, x / Math.max(1, widthRef.current)));
+    setVolume(ratio);
+  };
+
+  const pan = Gesture.Pan()
+    .runOnJS(true)
+    .onBegin((e) => updateAt(e.x))
+    .onUpdate((e) => updateAt(e.x));
+
+  const tap = Gesture.Tap()
+    .runOnJS(true)
+    .onEnd((e) => updateAt(e.x));
+
+  const iconColor = lightOnDark ? "rgba(255,255,255,0.72)" : theme.inkDim;
+  const activeColor = lightOnDark ? "#ffffff" : theme.primary;
+  const railColor = lightOnDark ? "rgba(255,255,255,0.18)" : theme.inkGhost;
+
+  return (
+    <View style={styles.volumeRow}>
+      <Pressable
+        onPress={toggleMute}
+        hitSlop={10}
+        accessibilityRole="button"
+        accessibilityLabel={muted ? "Unmute" : "Mute"}
+        style={styles.volIconBtn}
+      >
+        {muted || volume === 0 ? <VolumeX size={18} color={iconColor} /> : <Volume1 size={18} color={iconColor} />}
+      </Pressable>
+      <GestureDetector gesture={Gesture.Race(pan, tap)}>
+        <View
+          onLayout={(e) => {
+            widthRef.current = Math.max(1, e.nativeEvent.layout.width);
+          }}
+          style={[styles.touchArea, { flex: 1 }]}
+        >
+          <View style={[styles.rail, { height: 4, backgroundColor: railColor }]}>
+            <View style={[styles.fill, { width: `${pct * 100}%`, backgroundColor: activeColor }]} />
+          </View>
+          <View
+            pointerEvents="none"
+            style={[
+              styles.thumb,
+              {
+                width: 12,
+                height: 12,
+                borderRadius: 6,
+                backgroundColor: activeColor,
+                left: `${pct * 100}%`,
+                marginLeft: -6,
+              },
+            ]}
+          />
+        </View>
+      </GestureDetector>
+      <Pressable
+        onPress={() => setVolume(1)}
+        hitSlop={10}
+        accessibilityRole="button"
+        accessibilityLabel="Max volume"
+        style={styles.volIconBtn}
+      >
+        <Volume2 size={18} color={iconColor} />
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  touchArea: {
+    height: TOUCH_TARGET_MIN,
+    justifyContent: "center",
+    position: "relative",
+  },
+  rail: {
+    width: "100%",
+    borderRadius: 99,
+    overflow: "hidden",
+    position: "relative",
+  },
+  fill: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    bottom: 0,
+    borderRadius: 99,
+  },
+  thumb: {
+    position: "absolute",
+  },
+  timesRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: -6,
+  },
+  timeText: {
+    fontSize: 12,
+    fontVariant: ["tabular-nums"],
+  },
+  volumeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    width: "100%",
+  },
+  volIconBtn: {
+    minWidth: TOUCH_TARGET_MIN,
+    minHeight: TOUCH_TARGET_MIN,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+});

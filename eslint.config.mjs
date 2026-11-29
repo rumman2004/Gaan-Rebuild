@@ -1,7 +1,7 @@
-const { defineConfig } = require("eslint/config");
-const expoConfig = require("eslint-config-expo/flat");
+import { defineConfig } from "eslint/config";
+import expoConfig from "eslint-config-expo/flat.js";
 
-module.exports = defineConfig([
+export default defineConfig([
   expoConfig,
   {
     ignores: [
@@ -11,8 +11,19 @@ module.exports = defineConfig([
       "ios/**",
       "coverage/**",
       "plugins/**",
+      "modules/**",
       "babel.config.js",
       "jest.config.js",
     ],
+  },
+  {
+    rules: {
+      // React Compiler rules in eslint-plugin-react-hooks v7 flag idiomatic RN
+      // Animated.Value useRef().current and async fetch state resets.
+      "react-hooks/refs": "off",
+      "react-hooks/set-state-in-effect": "off",
+      "react-hooks/purity": "off",
+      "react-hooks/preserve-manual-memoization": "off",
+    },
   },
 ]);
