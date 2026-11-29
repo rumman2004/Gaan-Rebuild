@@ -1,0 +1,7 @@
+{
+  "name": "gaan-audio",
+  "version": "1.1.2",
+  "description": "GAAN dual-deck native audio DSP, crossfade, equalizer, media session, and metadata module",
+  "main": "index.ts",
+  "types": "index.ts"
+}

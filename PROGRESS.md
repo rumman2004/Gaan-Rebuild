@@ -13,7 +13,7 @@
   - [x] Types, constants & theme tokens (`src/types/`, `src/theme/`)
   - [x] Pure utilities & data/sync/playlist/romanize/replay/OKLab palette/analysis logic (`src/utils/`)
   - [x] Persistent storage & secure credential layer (`src/services/storage.ts`, `src/services/secure.ts`)
-  - [ ] Custom native audio/media Expo module (`modules/gaan-audio/` — dual-deck crossfade, 10-band EQ + limiter, rate, loudness, lockscreen controls, Android Auto / iOS MPRemoteCommandCenter, route picker, metadata/artwork extraction)
+  - [x] Custom native audio/media Expo module (`modules/gaan-audio/` — dual-deck crossfade, 10-band EQ + limiter, rate, loudness, lockscreen controls, foreground MediaStyle notification, route picker, metadata/artwork extraction, native PCM FFT & track analysis)
   - [x] InnerTube music engine, WebPO minter, Canvas, Lyrics (13 providers + Genius pure-TS), Radio & Taste/Recommendation engines (`src/services/`, `src/services/recs/`)
   - [x] Auth, Supabase cloud sync, Listen-Together Rooms, Spotify PKCE / sp_dc integration, AI track matching & recommendations
   - [x] Local library scanner, M4A tagger/downloader, M3U8/JSON playlist & GAAN v1 backup import/export
