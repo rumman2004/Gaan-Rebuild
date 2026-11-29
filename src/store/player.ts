@@ -39,44 +39,49 @@ function orderFrom(tracks: readonly Track[], start: number): string[] {
   return [...tracks.slice(start), ...tracks.slice(0, start)].map((t) => t.id);
 }
 
-function fromPlaying(order: readonly string[], s: { queue: readonly Track[]; index: number }): string[] {
-  const curId = s.queue[s.index]?.id;
-  if (!curId) return [...order];
-  const at = order.indexOf(curId);
-  return at <= 0 ? [...order] : [...order.slice(at), ...order.slice(0, at)];
+function fromPlaying(order: readonly string[], s: { queue: readonly Track[]; index: number; autoplayCount: number }): string[] {
+  const { from, own } = placesIn(order, s);
+  const k = own ? from : from + 1;
+  const cycle = [...order.slice(k), ...order.slice(0, k)];
+  return own ? cycle : [s.queue[s.index].id, ...cycle];
 }
 
 function placesIn(
-  base: readonly string[],
+  order: readonly string[],
   s: { queue: readonly Track[]; index: number; autoplayCount: number }
-): { at: number[]; spare: number[] } {
-  const tail = autoplayTail(s);
-  const upcoming = s.queue.slice(s.index + 1, s.queue.length - tail);
-  const consumed = new Set<number>();
-  const playedIds = new Set(s.queue.slice(0, s.index + 1).map((t) => t.id));
-  base.forEach((id, i) => {
-    if (i === 0 || playedIds.has(id)) consumed.add(i);
+): { from: number; own: boolean; at: number[]; spare: number[] } {
+  const end = s.queue.length - autoplayTail(s);
+  const first = new Map<string, number>();
+  const left = new Map<string, number>();
+  order.forEach((id, p) => {
+    if (!first.has(id)) first.set(id, p);
+    left.set(id, (left.get(id) ?? 0) + 1);
   });
-  const at = upcoming.map((t) => {
-    const idx = base.findIndex((id, i) => id === t.id && !consumed.has(i));
-    if (idx >= 0) consumed.add(idx);
-    return idx;
-  });
-  const spare: number[] = [];
-  for (let i = 1; i < base.length; i++) {
-    if (!consumed.has(i)) spare.push(i);
+  let j = Math.min(s.index, s.queue.length - 1);
+  while (j >= 0 && !first.has(s.queue[j].id)) j--;
+  const from = j < 0 ? -1 : first.get(s.queue[j].id)!;
+  const own = j === s.index;
+  if (own) left.set(s.queue[j].id, left.get(s.queue[j].id)! - 1);
+  const free = new Map<string, number[]>();
+  for (let k = 1; k <= order.length; k++) {
+    const p = (from + k) % order.length;
+    const n = left.get(order[p]) ?? 0;
+    if (n <= 0) continue;
+    left.set(order[p], n - 1);
+    const list = free.get(order[p]);
+    if (list) list.push(p);
+    else free.set(order[p], [p]);
   }
-  return { at, spare };
+  const at = s.queue.slice(s.index + 1, end).map((t) => free.get(t.id)?.shift() ?? -1);
+  return { from, own, at, spare: [...free.values()].flat() };
 }
 
-function reorder(base: readonly string[], drop: ReadonlySet<number>, insert: readonly string[], afterIdx: number): string[] {
-  const out: string[] = [];
-  if (afterIdx === 0) out.push(...insert);
-  for (let i = 0; i < base.length; i++) {
-    if (!drop.has(i)) out.push(base[i]);
-    if (afterIdx > 0 && i === afterIdx) out.push(...insert);
-  }
-  if (afterIdx > 0 && afterIdx >= base.length) out.push(...insert);
+function reorder(order: readonly string[], drop: ReadonlySet<number>, ids: readonly string[], after: number): string[] {
+  const out = after < 0 ? [...ids] : [];
+  order.forEach((id, p) => {
+    if (!drop.has(p)) out.push(id);
+    if (p === after) out.push(...ids);
+  });
   return out;
 }
 
@@ -93,19 +98,16 @@ function inYourOrder(
   s: { queue: readonly Track[]; index: number; autoplayCount: number },
   order: readonly string[]
 ): Track[] {
-  const tail = autoplayTail(s);
-  const firstSuggestion = s.queue.length - tail;
-  const before = s.queue.slice(0, s.index + 1);
-  const own = s.queue.slice(s.index + 1, firstSuggestion);
-  const suggestions = s.queue.slice(firstSuggestion);
-  const base = fromPlaying(order, s);
-  const remaining = [...own];
-  const ordered: Track[] = [];
-  for (let i = 1; i < base.length; i++) {
-    const idx = remaining.findIndex((t) => t.id === base[i]);
-    if (idx >= 0) ordered.push(...remaining.splice(idx, 1));
-  }
-  return [...before, ...ordered, ...remaining, ...suggestions];
+  const end = s.queue.length - autoplayTail(s);
+  const { from, at } = placesIn(order, s);
+  const n = order.length;
+  const rank = (p: number): number => (p < 0 ? n : (p - from - 1 + n) % n);
+  const upcoming = s.queue
+    .slice(s.index + 1, end)
+    .map((t, k) => ({ t, r: rank(at[k]) }))
+    .sort((a, b) => a.r - b.r)
+    .map((u) => u.t);
+  return [...s.queue.slice(0, s.index + 1), ...upcoming, ...s.queue.slice(end)];
 }
 
 function wrapSeed(queue: readonly Track[]): number {
