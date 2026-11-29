@@ -12,12 +12,30 @@ export const SUPABASE_ANON_KEY =
   (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || process.env.GAAN_SUPABASE_KEY : "") ||
   "";
 
-export const DEFAULT_GEMINI_KEY = extra.geminiApiKey || "";
-export const DEFAULT_GROQ_KEY = extra.groqApiKey || "";
-export const DEFAULT_COHERE_KEY = extra.cohereApiKey || "";
-export const DEFAULT_OPENAI_KEY = extra.openaiApiKey || "";
-export const DEFAULT_OPENAI_BASE_URL = extra.openaiBaseUrl || "";
-export const DEFAULT_OPENAI_MODEL = extra.openaiModel || "";
+export const DEFAULT_GEMINI_KEY =
+  extra.geminiApiKey ||
+  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY : "") ||
+  "";
+export const DEFAULT_GROQ_KEY =
+  extra.groqApiKey ||
+  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_GROQ_API_KEY || process.env.GROQ_API_KEY : "") ||
+  "";
+export const DEFAULT_COHERE_KEY =
+  extra.cohereApiKey ||
+  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_COHERE_API_KEY || process.env.COHERE_API_KEY : "") ||
+  "";
+export const DEFAULT_OPENAI_KEY =
+  extra.openaiApiKey ||
+  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_OPENAI_API_KEY || process.env.OPENAI_API_KEY : "") ||
+  "";
+export const DEFAULT_OPENAI_BASE_URL =
+  extra.openaiBaseUrl ||
+  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_OPENAI_BASE_URL || process.env.OPENAI_BASE_URL : "") ||
+  "";
+export const DEFAULT_OPENAI_MODEL =
+  extra.openaiModel ||
+  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_OPENAI_MODEL || process.env.OPENAI_MODEL : "") ||
+  "";
 
 /** Deep-link scheme used for the Google OAuth redirect back into the app. */
 export const OAUTH_PROTOCOL = "gaan";

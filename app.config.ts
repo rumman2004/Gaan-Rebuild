@@ -71,11 +71,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   extra: {
     supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL || process.env.GAAN_SUPABASE_URL || "",
     supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || process.env.GAAN_SUPABASE_KEY || "",
-    geminiApiKey: process.env.GEMINI_API_KEY || "",
-    groqApiKey: process.env.GROQ_API_KEY || "",
-    cohereApiKey: process.env.COHERE_API_KEY || "",
-    openaiApiKey: process.env.OPENAI_API_KEY || "",
-    openaiBaseUrl: process.env.OPENAI_BASE_URL || "",
-    openaiModel: process.env.OPENAI_MODEL || "",
+    geminiApiKey: process.env.EXPO_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY || "",
+    groqApiKey: process.env.EXPO_PUBLIC_GROQ_API_KEY || process.env.GROQ_API_KEY || "",
+    cohereApiKey: process.env.EXPO_PUBLIC_COHERE_API_KEY || process.env.COHERE_API_KEY || "",
+    openaiApiKey: process.env.EXPO_PUBLIC_OPENAI_API_KEY || process.env.OPENAI_API_KEY || "",
+    openaiBaseUrl: process.env.EXPO_PUBLIC_OPENAI_BASE_URL || process.env.OPENAI_BASE_URL || "",
+    openaiModel: process.env.EXPO_PUBLIC_OPENAI_MODEL || process.env.OPENAI_MODEL || "",
   },
 });
