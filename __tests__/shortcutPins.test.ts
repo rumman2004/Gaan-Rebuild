@@ -16,7 +16,7 @@ describe("shortcut pins & library sync migration", () => {
       history: [],
       downloads: {},
       pinnedSingles: {},
-      deletionSync: { adds: {}, deletes: {}, edits: {}, clears: {} },
+      deletionSync: { schema: 1, clock: 0, floor: 0, adds: {}, deletes: {}, edits: {}, clears: {} },
     });
   });
 

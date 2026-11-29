@@ -59,7 +59,10 @@ We selected **Expo (SDK 58) with Development Builds (`expo-dev-client` + `npx ex
 9. **Electron Auto-Updater (`electron/updater.ts`)**
    - **Mobile equivalent**: Checks GitHub Releases API (`rumman2004/Gaan-Desktop` or mobile release feed) against installed version (`expo-application` / `Constants`) in Settings > About and opens release download/store URL externally (App Store & Play Store policies prohibit self-modifying native binaries outside the store).
 
-10. **Excluded Unshipped Branches**
+10. **Hardware Keyboard Shortcuts (`src/App.tsx` global `keydown`)**
+    - **Mobile equivalent**: Full desktop shortcut table (`Space`, `ArrowLeft/Right` ±5s / `Shift+Arrows` skip track / `Alt+Arrows` history nav, `ArrowUp/Down` volume, `M`, `S`, `R`, `Q`, `L`, `N`, `[` / `]` lyrics offset ±0.25s, `/` & `Ctrl/Cmd+F` search, `Ctrl/Cmd+,` settings, `Escape`) ported to `src/hooks/useHardwareKeyboard.ts` listening on `DeviceEventEmitter("GaanHardwareKeyPress")` (with unit tests verifying modal/typing suppression guards).
+
+11. **Excluded Unshipped Branches**
     - Per SOURCE `future/music-videos/README.md` and `future/account-deletion/README.md`, those two features are shelved and unshipped in SOURCE and are intentionally excluded.
 
 ---

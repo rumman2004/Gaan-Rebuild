@@ -36,7 +36,7 @@ import { shortTitle } from "../utils/format";
 import { rowIsOpen } from "../utils/collection";
 import { CreateMenuButton } from "./CreateMenuButton";
 import { folderMenuItems } from "../utils/collection";
-import type { View as NavView } from "../store/ui";
+import { playlistHeaderItems } from "../services/actions";
 
 const SPOTIFY_ROW = "__spotify__";
 
@@ -260,18 +260,44 @@ export function Sidebar() {
 
   const handleRowLongPress = useCallback(
     (row: LibRow) => {
+      if (row.singleKey) {
+        const key = row.singleKey;
+        const pinned = isPinned(pinnedSingles, key);
+        openContextMenu(0, 0, [
+          {
+            label: pinned ? "Unpin shortcut" : "Pin to top",
+            action: () => useLibrary.getState().togglePinSingle(key),
+          },
+        ]);
+        return;
+      }
       if (row.kind === "folder") {
-        openContextMenu(0, 0, folderMenuItems({ id: row.id, name: row.title, createdAt: 0 }));
+        const f = folders.find((x) => x.id === row.id) ?? { id: row.id, name: row.title, createdAt: 0 };
+        openContextMenu(0, 0, folderMenuItems(f));
+        return;
+      }
+      if (row.kind === "playlist") {
+        const p = playlists.find((x) => x.id === row.id);
+        if (p) openContextMenu(0, 0, playlistHeaderItems(p));
+        return;
+      }
+      if (row.kind === "artist") {
+        openContextMenu(0, 0, [
+          {
+            label: "Unfollow artist",
+            danger: true,
+            action: () => useLibrary.getState().unfollowArtist(row.id),
+          },
+        ]);
       }
     },
-    [openContextMenu]
+    [openContextMenu, pinnedSingles, folders, playlists]
   );
 
   const isActive = (row: LibRow): boolean =>
     rowIsOpen({ id: row.id, kind: row.kind, artistId: row.artistId }, view);
 
-  const isPlaying = (row: LibRow): boolean =>
-    playing && Boolean(playingFrom) && rowIsOpen({ id: row.id, kind: row.kind }, { name: (playingFrom as any)?.name ?? "home", param: (playingFrom as any)?.param });
+  const isPlaying = (row: LibRow): boolean => playing && playingFrom === row.id;
 
   const allRows: LibRow[] = [
     ...pinnedSinglesRows,

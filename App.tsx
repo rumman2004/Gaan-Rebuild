@@ -44,6 +44,7 @@ import { PoTokenHost } from "./src/components/PoTokenHost";
 import { SpotifyLoginWebView } from "./src/components/SpotifyLoginWebView";
 
 import { useSession, watchSession } from "./src/store/session";
+import { useHardwareKeyboard } from "./src/hooks/useHardwareKeyboard";
 
 /* services */
 import { initializeOwner } from "./src/services/storage";
@@ -84,12 +85,12 @@ function useDeepLinks() {
   const handleUrl = useCallback(async (url: string) => {
     if (!url) return;
 
-    // Google OAuth callback: gaan://oauth/callback?token=…
-    if (url.startsWith("gaan://oauth/callback")) {
+    // Google OAuth callback: gaan://oauth/callback?code=… (or auth/callback)
+    if (url.startsWith("gaan://oauth/callback") || url.startsWith("gaan://auth/callback")) {
       const parsed = Linking.parse(url);
-      const token = parsed.queryParams?.token;
-      if (typeof token === "string" && token) {
-        await finishGoogleSignIn(token);
+      const code = parsed.queryParams?.code ?? parsed.queryParams?.token;
+      if (typeof code === "string" && code) {
+        await finishGoogleSignIn(code);
       }
       return;
     }
@@ -192,6 +193,7 @@ function Inner() {
   const handleReady = useCallback(() => setBooted(true), []);
   useBootstrap(handleReady);
   useDeepLinks();
+  useHardwareKeyboard();
 
   /* Hide native splash once we have session data AND audio engine is ready */
   useEffect(() => {

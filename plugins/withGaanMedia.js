@@ -1,4 +1,4 @@
-const { withAndroidManifest, withInfoPlist } = require("@expo/config-plugins");
+const { withAndroidManifest, withAppBuildGradle, withInfoPlist, withProjectBuildGradle } = require("@expo/config-plugins");
 
 const PLAYABLE_AUDIO_EXTENSIONS = ["mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "wav", "webm"];
 
@@ -99,6 +99,40 @@ module.exports = function withGaanMedia(config) {
       });
     }
     plist.CFBundleDocumentTypes = docTypes;
+    return cfg;
+  });
+
+  config = withProjectBuildGradle(config, (cfg) => {
+    const marker = "// [gaan-windows-cmake-maxpath]";
+    if (!cfg.modResults.contents.includes(marker)) {
+      cfg.modResults.contents += `
+${marker}
+subprojects { subproject ->
+  subproject.plugins.withId("com.android.library") {
+    def androidExt = subproject.extensions.findByName("android")
+    if (androidExt != null) {
+      androidExt.externalNativeBuild.cmake.buildStagingDirectory = new File(rootDir, "c/" + Integer.toHexString(subproject.name.hashCode()))
+      androidExt.defaultConfig.externalNativeBuild.cmake.arguments("-DCMAKE_OBJECT_PATH_MAX=248")
+    }
+  }
+}
+`;
+    }
+    return cfg;
+  });
+
+  config = withAppBuildGradle(config, (cfg) => {
+    const marker = "// [gaan-windows-app-cmake]";
+    if (!cfg.modResults.contents.includes(marker)) {
+      cfg.modResults.contents = cfg.modResults.contents.replace(
+        /namespace ['"]com\.gaan\.music['"]/,
+        `${marker}\n    externalNativeBuild {\n        cmake {\n            buildStagingDirectory = new File(rootDir.parentFile, ".c")\n        }\n    }\n    namespace 'com.gaan.music'`
+      );
+      cfg.modResults.contents = cfg.modResults.contents.replace(
+        /versionName "1\.1\.2"/,
+        `versionName "1.1.2"\n        externalNativeBuild {\n            cmake {\n                arguments("-DCMAKE_OBJECT_PATH_MAX=254")\n            }\n        }`
+      );
+    }
     return cfg;
   });
 

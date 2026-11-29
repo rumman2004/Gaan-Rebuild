@@ -18,11 +18,11 @@ describe("deletion sync stores (library & recents)", () => {
       history: [],
       downloads: {},
       pinnedSingles: {},
-      deletionSync: { adds: {}, deletes: {}, edits: {}, clears: {} },
+      deletionSync: { schema: 1, clock: 0, floor: 0, adds: {}, deletes: {}, edits: {}, clears: {} },
     });
     useRecents.setState({
       searches: [],
-      deletionSync: { adds: {}, deletes: {}, clears: {} },
+      deletionSync: { schema: 1, clock: 0, floor: 0, adds: {}, deletes: {}, edits: {}, clears: {} },
     });
   });
 
