@@ -1,0 +1,29 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.gaan.music'
+version = '1.1.2'
+
+android {
+  namespace "expo.modules.gaanaudio"
+  defaultConfig {
+    versionCode 1
+    versionName '1.1.2'
+    minSdkVersion 24
+  }
+}
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+  implementation 'androidx.core:core-ktx:1.15.0'
+  implementation 'androidx.media:media:1.7.0'
+
+  def androidxMedia3Version = "1.9.1"
+  implementation "androidx.media3:media3-session:${androidxMedia3Version}"
+  implementation "androidx.media3:media3-exoplayer:${androidxMedia3Version}"
+  implementation "androidx.media3:media3-datasource-okhttp:${androidxMedia3Version}"
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+}

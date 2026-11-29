@@ -9,8 +9,8 @@ yarn-error.log*
 dist/
 web-build/
 expo-env.d.ts
-android/
-ios/
+/android/
+/ios/
 *.jks
 *.p8
 *.p12
