@@ -1,6 +1,6 @@
 # GAAN Mobile (Android & iOS) — Migration Progress
 
-## Current Phase: Phase 2 — Architecture & Project Scaffold
+## Current Phase: Phase 3 — Core Implementation
 
 ### Milestone Log
 - **[x] Audit SOURCE desktop repository (`D:\Rumman Ahmed\Projects\depolyed\gaan desktop`)**
@@ -8,9 +8,9 @@
   - Confirmed `future/music-videos` and `future/account-deletion` are shelved/unshipped and excluded per Rule 5 ("Port what exists").
 - **[x] Produce Phase 1 Audit Deliverables (`FEATURE_INVENTORY.md`, `ELECTRON_API_MAP.md`, `PARITY_CHECKLIST.md`)**
 - **[x] Phase 1 Git Commit**
-- **[ ] Phase 2: Architecture & Expo Development Build Scaffold (`MIGRATION_NOTES.md`, folder structure, Jest setup, assets, bundle IDs, `gaan://` scheme)**
+- **[x] Phase 2: Architecture & Expo Development Build Scaffold (`MIGRATION_NOTES.md`, folder structure, Jest setup, assets, bundle IDs, `gaan://` scheme)**
 - **[ ] Phase 3: Core & Feature Implementation**
-  - [ ] Types, constants & theme tokens (`src/types/`, `src/theme/`)
+  - [x] Types, constants & theme tokens (`src/types/`, `src/theme/`)
   - [ ] Pure utilities & data/sync/playlist/romanize/replay logic (`src/utils/`)
   - [ ] Persistent storage & secure credential layer (`src/services/storage.ts`, `src/services/secure.ts`)
   - [ ] Custom native audio/media Expo module (`modules/gaan-audio/` — dual-deck crossfade, 10-band EQ + limiter, rate, loudness, lockscreen controls, Android Auto / iOS MPRemoteCommandCenter, route picker, metadata/artwork extraction)
