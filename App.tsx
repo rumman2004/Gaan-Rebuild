@@ -28,7 +28,7 @@ import * as Linking from "expo-linking";
 import * as NavigationBar from "expo-navigation-bar";
 import { StatusBar } from "expo-status-bar";
 
-import { useTheme } from "./src/theme";
+import { DynamicThemeProvider, useTheme } from "./src/theme";
 import { ErrorBoundary } from "./src/components/ErrorBoundary";
 import { RootNavigator } from "./src/navigation/RootNavigator";
 import { OnboardingScreen } from "./src/screens/OnboardingScreen";
@@ -241,7 +241,9 @@ export default function App() {
     <GestureHandlerRootView style={styles.fill}>
       <SafeAreaProvider>
         <ErrorBoundary>
-          <Inner />
+          <DynamicThemeProvider>
+            <Inner />
+          </DynamicThemeProvider>
         </ErrorBoundary>
       </SafeAreaProvider>
     </GestureHandlerRootView>

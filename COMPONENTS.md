@@ -23,6 +23,8 @@ Tracks all modular UI components, props, theme tokens, and third-party React Nat
 | --- | --- | --- |
 | `THEMES`, `SPACING`, `RADII`, `SHADOWS`, `TYPOGRAPHY`, `MOTION`, `TOUCH_TARGET_MIN`, `CARD_PASTELS` | [tokens.ts](src/theme/tokens.ts) | Design tokens for Dark, Light, Olive & Cream, and Rose Velvet themes plus spacing, shadows, typography scale, and Reanimated motion timings. |
 | `useTheme`, `resolveThemeId` | [useTheme.ts](src/theme/useTheme.ts) | Reactive theme hook resolving `ThemeMode` against OS color scheme. |
+| `DynamicThemeProvider`, `useDynamicTheme` | [DynamicThemeProvider.tsx](src/theme/DynamicThemeProvider.tsx) | Cover-art color extractor & WCAG contrast normalizer with Reanimated 480ms transitions (`accent`, `washTop`, `glowBorder`). |
+| `computeDynamicColors`, `ensureContrastRgb`, `contrastRatio` | [colorContrast.ts](src/theme/colorContrast.ts) | WCAG 2.1 luminance & minimum 4.5:1 text / 3.0:1 border contrast normalizers. |
 
 ---
 

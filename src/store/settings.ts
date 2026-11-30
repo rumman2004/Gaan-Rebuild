@@ -82,6 +82,8 @@ export interface SettingsState {
   matchLanguage: MatchLanguage | "";
 
   theme: ThemeMode;
+  dynamicTheme: boolean;
+  dynamicThemeIntensity: "low" | "medium";
   reduceAnimation: boolean;
   reduceDynamicBlur: boolean;
   liquidGlass: boolean;
@@ -128,6 +130,8 @@ export interface SettingsState {
   setLoudnessLevel(level: LoudnessLevel): void;
   setMatchLanguage(language: MatchLanguage | ""): void;
   setTheme(theme: ThemeMode): void;
+  setDynamicTheme(v: boolean): void;
+  setDynamicThemeIntensity(v: "low" | "medium"): void;
   setReduceAnimation(v: boolean): void;
   setReduceDynamicBlur(v: boolean): void;
   setLiquidGlass(v: boolean): void;
@@ -175,6 +179,8 @@ export const useSettings = create<SettingsState>()(
       matchLanguage: "",
 
       theme: "dark",
+      dynamicTheme: true,
+      dynamicThemeIntensity: "low",
       reduceAnimation: false,
       reduceDynamicBlur: false,
       liquidGlass: true,
@@ -229,6 +235,8 @@ export const useSettings = create<SettingsState>()(
       setLoudnessLevel: (loudnessLevel) => set({ loudnessLevel }),
       setMatchLanguage: (matchLanguage) => set({ matchLanguage }),
       setTheme: (theme) => set({ theme }),
+      setDynamicTheme: (dynamicTheme) => set({ dynamicTheme }),
+      setDynamicThemeIntensity: (dynamicThemeIntensity) => set({ dynamicThemeIntensity }),
       setReduceAnimation: (reduceAnimation) => set({ reduceAnimation }),
       setReduceDynamicBlur: (reduceDynamicBlur) => set({ reduceDynamicBlur }),
       setLiquidGlass: (liquidGlass) => set({ liquidGlass }),

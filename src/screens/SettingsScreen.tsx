@@ -976,6 +976,22 @@ function DisplayPane() {
           labels={{ system: THEME_LABELS.system, dark: THEME_LABELS.dark, light: THEME_LABELS.light, olive: THEME_LABELS.olive, pookie: THEME_LABELS.pookie }}
           onChange={s.setTheme}
         />
+        <ToggleRow
+          icon={Sparkles}
+          title="Dynamic cover theme"
+          note="Subtly tint accents and background wash from the current song cover"
+          value={s.dynamicTheme}
+          onValueChange={s.setDynamicTheme}
+        />
+        <ChoiceRow
+          icon={Palette}
+          title="Cover tint intensity"
+          note={s.dynamicTheme ? "How noticeable the album-art tint feels" : "Turn on Dynamic cover theme to customize"}
+          value={s.dynamicThemeIntensity}
+          options={["low", "medium"]}
+          labels={{ low: "Subtle", medium: "Rich" }}
+          onChange={s.setDynamicThemeIntensity}
+        />
       </Card>
       <Card title="Motion and glass">
         <ToggleRow
