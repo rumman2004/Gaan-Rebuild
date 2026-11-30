@@ -138,7 +138,7 @@ function AccordionPanel({
         {active ? (
           <Animated.View style={[styles.metaOverlay, metaAnimStyle]}>
             {!!item.badge && (
-              <View style={[styles.badge, { backgroundColor: "rgba(255,255,255,0.18)" }]}>
+              <View style={[styles.badge, { backgroundColor: "rgba(0,0,0,0.62)", borderColor: "rgba(255,255,255,0.16)", borderWidth: StyleSheet.hairlineWidth }]}>
                 <Text style={styles.badgeText} numberOfLines={1}>
                   {item.badge}
                 </Text>

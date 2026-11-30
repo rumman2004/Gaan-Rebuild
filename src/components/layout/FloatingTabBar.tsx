@@ -11,7 +11,7 @@ import { Compass, Library, Music2, Search as SearchIcon } from "lucide-react-nat
 import { useFloatingInsets } from "../../hooks/useFloatingInsets";
 import { useSettings } from "../../store/settings";
 import { useUI } from "../../store/ui";
-import { MOTION, RADII, SHADOWS, TOUCH_TARGET_MIN, useDynamicTheme, useTheme } from "../../theme";
+import { MOTION, RADII, SHADOWS, TOUCH_TARGET_MIN, rgbStr, useDynamicTheme, useTheme } from "../../theme";
 
 export type FloatingTabName = "home" | "explore" | "search" | "library";
 
@@ -71,6 +71,7 @@ export function FloatingTabBar() {
   }
 
   const useNativeBlur = Platform.OS === "ios" && !reduceDynamicBlur && liquidGlass;
+  const fallbackBg = rgbStr(theme.surfaceRgb, 0.94);
 
   const onLayout = (e: LayoutChangeEvent) => setBarWidth(e.nativeEvent.layout.width);
 
@@ -83,7 +84,7 @@ export function FloatingTabBar() {
           {
             height: tabBarHeight,
             borderColor: theme.hairlineStrongColor,
-            backgroundColor: useNativeBlur ? "transparent" : theme.chromeGlassBg,
+            backgroundColor: useNativeBlur ? "transparent" : fallbackBg,
           },
           SHADOWS.lg,
         ]}

@@ -8,7 +8,6 @@ import { Settings, User } from "lucide-react-native";
 import { shownName, useSession } from "../../store/session";
 import { useUI } from "../../store/ui";
 import { SPACING, TOUCH_TARGET_MIN, TYPOGRAPHY, useTheme } from "../../theme";
-import { StreakChip } from "../Streak";
 
 function timeGreeting(): string {
   const h = new Date().getHours();
@@ -40,8 +39,6 @@ export function GreetingHeaderSection() {
       </View>
 
       <View style={styles.actions}>
-        <StreakChip />
-
         <Pressable
           onPress={() => openAccountModal(session.mode === "account" ? "profile" : "signin")}
           hitSlop={4}

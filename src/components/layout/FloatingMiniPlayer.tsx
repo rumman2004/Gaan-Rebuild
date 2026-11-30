@@ -21,7 +21,7 @@ import { useLibrary } from "../../store/library";
 import { shownTrack, usePlayer } from "../../store/player";
 import { useSettings } from "../../store/settings";
 import { useUI } from "../../store/ui";
-import { MOTION, RADII, SHADOWS, TOUCH_TARGET_MIN, useDynamicTheme, useTheme } from "../../theme";
+import { MOTION, RADII, SHADOWS, TOUCH_TARGET_MIN, rgbStr, useDynamicTheme, useTheme } from "../../theme";
 import { shortTitle } from "../../utils/format";
 import { FitText } from "../FitText";
 import { Artwork } from "../primitives";
@@ -119,6 +119,7 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
 
   const progressRatio = duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0;
   const useNativeBlur = Platform.OS === "ios" && !reduceDynamicBlur && liquidGlass;
+  const fallbackBg = rgbStr(theme.panelRgb, 0.95);
   const bottom = bottomOverride ?? miniPlayerBottom;
 
   return (
@@ -139,7 +140,7 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
             styles.pill,
             {
               height: miniPlayerHeight,
-              backgroundColor: useNativeBlur ? "transparent" : theme.playerGlassBg,
+              backgroundColor: useNativeBlur ? "transparent" : fallbackBg,
               borderColor: dyn.enabled ? dyn.glowBorder : theme.hairlineStrongColor,
             },
           ]}
