@@ -16,6 +16,9 @@
   - Built Reanimated 4 + Gesture Handler `AccordionGallery` with spring width transitions, image parallax, gradient scrim overlay, haptic feedback, swipe L/R, and responsive panel count for tablets/landscape.
   - Built Reanimated 4 `CarouselGallery` with centered enlarged active card and tilted/scaled neighboring cards.
   - Built `HeroSection` exposing `variant?: "accordion" | "carousel"` and `autoplayOnSelect`, handling loading skeletons, empty state, error state, and pagination indicators.
-- [ ] **Task 2 — Modular Home Screen Sections + `HOME_SECTIONS` config array**
+- [x] **Task 2 — Modular Home Screen Sections + `HOME_SECTIONS` config array**
+  - Created 15 independent section files under `src/components/sections/` (`HorizontalShelf`, `GreetingHeaderSection`, `HomeHeroSection`, `QuickPicksSection`, `RecommendedForYouSection`, `YourPlaylistsSection`, `RecentlyPlayedSection`, `BecauseYouListenedToSection`, `NewReleasesSection`, `TrendingSection`, `TopArtistsSection`, `BrowseByGenreMoodSection`, `FavoritesSection`, `DownloadsSection`, `YtmDiscoverSection`).
+  - Replaced monolithic `HomeScreen.tsx` with `HOME_SECTIONS` config-driven rendering + dynamic cover wash gradient + pull-to-refresh.
+  - All horizontal lists virtualized via `FlatList` with `getItemLayout` where fixed-width and `expo-image` memory+disk caching.
 - [ ] **Task 4 — Floating Tab Bar, Floating Mini Player, `AppShell`, `useFloatingInsets`**
 - [ ] **Task 6 — Final Polish, Performance Audit & Build/Test Verification**

@@ -71,3 +71,27 @@ Tracks all modular UI components, props, theme tokens, and third-party React Nat
 | `AccordionGallery` | `items: HeroItem[]`, `activeIndex`, `onChangeIndex`, `onPlayItem`, `onOpenItem`, `height` | Default expandable-strip gallery inside `HeroSection` |
 | `CarouselGallery` | `items: HeroItem[]`, `activeIndex`, `onChangeIndex`, `onPlayItem`, `onOpenItem`, `height` | Centered scaled/tilted carousel alternative inside `HeroSection` |
 | `HeroSection` | `variant?: "accordion" \| "carousel"`, `autoplayOnSelect?: boolean`, `items`, `loading`, `error`, `onRetry`, `title`, `subtitle`, `onSeeAll`, `height` | Top showcase section of Home screen |
+
+---
+
+## Modular Home Sections (`src/components/sections/`)
+
+Composed via `HOME_SECTIONS` in [HomeScreen.tsx](src/screens/HomeScreen.tsx). Every section fetches/reads real app data independently and handles loading/empty/error states:
+
+| Component | Props | Data Source |
+| --- | --- | --- |
+| `HorizontalShelf` | `data`, `renderItem`, `keyExtractor`, `itemWidth`, `loading`, `error`, `onRetry`, `ListHeaderComponent` | Shared FlatList virtualized shelf wrapper |
+| `GreetingHeaderSection` | — | `useSession` + `StreakChip` + Profile/Settings shortcuts |
+| `HomeHeroSection` | `variant?: "accordion" \| "carousel"`, `autoplayOnSelect?: boolean` | `useHomeFeed` + library history fallback |
+| `QuickPicksSection` | — | `profile.heavyRotation`, `jump-back-in`, library tracks |
+| `RecommendedForYouSection` | — | `recommended-today`, `your-mixes`, `dust-off`, YTM feed fallback |
+| `YourPlaylistsSection` | — | `useLibrary().playlists` + Create playlist trigger |
+| `RecentlyPlayedSection` | — | `useLibrary().history` + active player resume |
+| `BecauseYouListenedToSection` | `maxArtists?: number` | `more-like-*` sections from `useHomeFeed` (top 2–3 artists) |
+| `NewReleasesSection` | — | `new-from-your-artists` & `albums-for-you` |
+| `TrendingSection` | `limit?: number`, `refreshSignal?: number` | `musicService.getCharts()` (numbered `SongRow` list) |
+| `TopArtistsSection` | — | `favorite-artists` & `useLibrary().followedArtists` |
+| `BrowseByGenreMoodSection` | `refreshSignal?: number` | `loadMoods()` from YTM moods & genres |
+| `FavoritesSection` | — | `useLibrary().liked` (hidden when empty) |
+| `DownloadsSection` | — | `useLibrary().downloads` completed offline tracks (hidden when empty) |
+| `YtmDiscoverSection` | — | `playlists-for-you` crate, stations, extra `yt-shelf` shelves |

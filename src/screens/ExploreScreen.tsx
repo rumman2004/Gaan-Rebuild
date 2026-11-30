@@ -22,7 +22,7 @@ export function moodByParams(params: string): MoodEntry | undefined {
   return moodCache?.moods.find((m) => m.params === params);
 }
 
-async function loadMoods(force = false): Promise<MoodEntry[]> {
+export async function loadMoods(force = false): Promise<MoodEntry[]> {
   if (!force && moodCache && Date.now() - moodCache.at < MOODS_TTL_MS) return moodCache.moods;
   try {
     const moods = await getMoods();

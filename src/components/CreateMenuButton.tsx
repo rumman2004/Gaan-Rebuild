@@ -38,21 +38,23 @@ export async function triggerImportFile(): Promise<void> {
   }
 }
 
+export function promptCreatePlaylist(): void {
+  const suggested = `My Playlist #${useLibrary.getState().playlists.length + 1}`;
+  useUI.getState().openDialog({
+    title: "New playlist",
+    body: "Give your playlist a name.",
+    initialValue: suggested,
+    placeholder: "Playlist name",
+    confirmLabel: "Create",
+    onConfirm: (value) => {
+      const p = useLibrary.getState().createPlaylist(value.trim() || suggested);
+      useUI.getState().navigate({ name: "playlist", param: p.id });
+    },
+  });
+}
+
 export function openCreateMenu(): void {
-  const newPlaylist = () => {
-    const suggested = `My Playlist #${useLibrary.getState().playlists.length + 1}`;
-    useUI.getState().openDialog({
-      title: "New playlist",
-      body: "Give your playlist a name.",
-      initialValue: suggested,
-      placeholder: "Playlist name",
-      confirmLabel: "Create",
-      onConfirm: (value) => {
-        const p = useLibrary.getState().createPlaylist(value.trim() || suggested);
-        useUI.getState().navigate({ name: "playlist", param: p.id });
-      },
-    });
-  };
+  const newPlaylist = promptCreatePlaylist;
 
   const importList = () => {
     useUI.getState().openDialog({
