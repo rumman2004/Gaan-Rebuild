@@ -61,3 +61,13 @@ Tracks all modular UI components, props, theme tokens, and third-party React Nat
 | --- | --- | --- |
 | `ScreenHeader` | `title`, `subtitle`, `onBack`, `rightSlot`, `style` | Library, Explore, Playlist, Album, Search sub-screens |
 | `SectionHeader` | `title`, `subtitle`, `eyebrow`, `onEyebrowPress`, `actionLabel`, `onSeeAll`, `rightSlot`, `style` | All Home screen sections & horizontal shelves |
+
+---
+
+## Hero Gallery (`src/components/hero/`)
+
+| Component | Props | Where Used |
+| --- | --- | --- |
+| `AccordionGallery` | `items: HeroItem[]`, `activeIndex`, `onChangeIndex`, `onPlayItem`, `onOpenItem`, `height` | Default expandable-strip gallery inside `HeroSection` |
+| `CarouselGallery` | `items: HeroItem[]`, `activeIndex`, `onChangeIndex`, `onPlayItem`, `onOpenItem`, `height` | Centered scaled/tilted carousel alternative inside `HeroSection` |
+| `HeroSection` | `variant?: "accordion" \| "carousel"`, `autoplayOnSelect?: boolean`, `items`, `loading`, `error`, `onRetry`, `title`, `subtitle`, `onSeeAll`, `height` | Top showcase section of Home screen |

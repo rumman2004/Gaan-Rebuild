@@ -12,7 +12,10 @@
   - Added `DynamicThemeProvider` + `useDynamicTheme()` in `src/theme/DynamicThemeProvider.tsx` backed by cached native artwork extraction (`useCoverRead`/`coverPalette`) and Reanimated 480ms transitions.
   - Added persisted `dynamicTheme` and `dynamicThemeIntensity` settings in `src/store/settings.ts` and controls in `src/screens/SettingsScreen.tsx`.
   - Wrapped root tree in `App.tsx` with `DynamicThemeProvider`.
-- [ ] **Task 3 — Hero Section (`AccordionGallery` + `CarouselGallery` + `HeroSection`)**
+- [x] **Task 3 — Hero Section (`AccordionGallery` + `CarouselGallery` + `HeroSection`)**
+  - Built Reanimated 4 + Gesture Handler `AccordionGallery` with spring width transitions, image parallax, gradient scrim overlay, haptic feedback, swipe L/R, and responsive panel count for tablets/landscape.
+  - Built Reanimated 4 `CarouselGallery` with centered enlarged active card and tilted/scaled neighboring cards.
+  - Built `HeroSection` exposing `variant?: "accordion" | "carousel"` and `autoplayOnSelect`, handling loading skeletons, empty state, error state, and pagination indicators.
 - [ ] **Task 2 — Modular Home Screen Sections + `HOME_SECTIONS` config array**
 - [ ] **Task 4 — Floating Tab Bar, Floating Mini Player, `AppShell`, `useFloatingInsets`**
 - [ ] **Task 6 — Final Polish, Performance Audit & Build/Test Verification**
