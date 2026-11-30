@@ -4,10 +4,9 @@
  */
 import React, { useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
 import { reloadHomeFeed } from "../services/recs/feed";
 import { useFloatingInsets } from "../hooks/useFloatingInsets";
-import { useDynamicTheme, useTheme } from "../theme";
+import { useDynamicTheme } from "../theme";
 import {
   BecauseYouListenedToSection,
   BrowseByGenreMoodSection,
@@ -49,7 +48,6 @@ export const HOME_SECTIONS: HomeSectionConfig[] = [
 ];
 
 export function HomeScreen() {
-  const theme = useTheme();
   const dyn = useDynamicTheme();
   const { contentBottomPadding } = useFloatingInsets();
   const [refreshing, setRefreshing] = useState(false);
@@ -64,14 +62,7 @@ export function HomeScreen() {
   };
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.base }]}>
-      <LinearGradient
-        pointerEvents="none"
-        colors={[dyn.washTop, dyn.washMid, "transparent"]}
-        locations={[0, 0.32, 0.72]}
-        style={styles.topWash}
-      />
-
+    <View style={styles.root}>
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}
@@ -98,15 +89,8 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
-  topWash: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 360,
-  },
   scrollContent: {
-    paddingTop: 12,
+    paddingTop: 8,
     paddingBottom: 156,
   },
 });

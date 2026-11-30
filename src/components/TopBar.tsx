@@ -20,7 +20,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ChevronLeft, ChevronRight, RefreshCw, Search } from "lucide-react-native";
+import { ChevronLeft, ChevronRight, RefreshCw, Search, Settings, User } from "lucide-react-native";
 import { useUI } from "../store/ui";
 import { useSession, shownName } from "../store/session";
 import { reloadHomeFeed } from "../services/recs/feed";
@@ -34,25 +34,30 @@ function AvatarButton({ onPress, active }: { onPress: () => void; active: boolea
   const theme = useTheme();
   const session = useSession();
   const name = shownName(session);
-  const letter = name ? name[0]!.toUpperCase() : session.mode === "account" ? "A" : "G";
+  const letter = name ? name[0]!.toUpperCase() : session.mode === "account" ? "A" : null;
 
   return (
     <Pressable
       onPress={onPress}
-      style={[
-        styles.avatar,
+      style={({ pressed }) => [
+        styles.circleBtn,
         {
           backgroundColor: active ? theme.accent : theme.elevated,
-          borderColor: active ? theme.accent : theme.hairlineStrongColor,
+          borderColor: active ? theme.accent : theme.hairlineColor,
+          opacity: pressed ? 0.72 : 1,
         },
       ]}
       accessibilityRole="button"
-      accessibilityLabel="Open Settings"
+      accessibilityLabel={session.mode === "account" ? "Account profile" : "Sign in or account"}
       hitSlop={4}
     >
-      <Text style={[styles.avatarLetter, { color: active ? theme.base : theme.inkHi }]}>
-        {letter}
-      </Text>
+      {letter ? (
+        <Text style={[styles.avatarLetter, { color: active ? theme.onPrimary : theme.inkHi }]}>
+          {letter}
+        </Text>
+      ) : (
+        <User size={17} color={active ? theme.onPrimary : theme.inkHi} />
+      )}
     </Pressable>
   );
 }
@@ -73,6 +78,9 @@ export function TopBar() {
   const view         = useUI((s) => s.view);
   const settingsOpen = useUI((s) => s.settingsOpen);
   const openSettings = useUI((s) => s.openSettings);
+  const accountModal = useUI((s) => s.accountModal);
+  const openAccountModal = useUI((s) => s.openAccountModal);
+  const sessionMode  = useSession((s) => s.mode);
   const searchQuery  = useUI((s) => s.searchQuery);
   const setSearchQuery = useUI((s) => s.setSearchQuery);
   const bumpHomeReload = useUI((s) => s.bumpHomeReload);
@@ -97,9 +105,8 @@ export function TopBar() {
       style={[
         styles.bar,
         {
-          backgroundColor: theme.chromeGlassBg,
+          backgroundColor: "transparent",
           paddingTop: insets.top,
-          borderBottomColor: theme.hairlineColor,
         },
       ]}
     >
@@ -160,7 +167,7 @@ export function TopBar() {
           </View>
         )}
 
-        {/* Right cluster */}
+        {/* Right cluster: 1. Streak, 2. Account, 3. Settings */}
         <View style={styles.rightCluster}>
           {isTablet && (
             <Pressable
@@ -173,7 +180,26 @@ export function TopBar() {
             </Pressable>
           )}
           <StreakChip />
-          <AvatarButton onPress={() => openSettings()} active={settingsOpen} />
+          <AvatarButton
+            onPress={() => openAccountModal(sessionMode === "account" ? "profile" : "signin")}
+            active={accountModal !== null}
+          />
+          <Pressable
+            onPress={() => openSettings()}
+            style={({ pressed }) => [
+              styles.circleBtn,
+              {
+                backgroundColor: settingsOpen ? theme.accent : theme.elevated,
+                borderColor: settingsOpen ? theme.accent : theme.hairlineColor,
+                opacity: pressed ? 0.72 : 1,
+              },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Open settings"
+            hitSlop={4}
+          >
+            <Settings size={17} color={settingsOpen ? theme.onPrimary : theme.inkHi} />
+          </Pressable>
         </View>
       </View>
     </View>
@@ -184,14 +210,13 @@ export function TopBar() {
 
 const styles = StyleSheet.create({
   bar: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
     zIndex: 100,
   },
   inner: {
     flexDirection: "row",
     alignItems: "center",
     height: 52,
-    paddingHorizontal: 8,
+    paddingHorizontal: 12,
     gap: 4,
   },
   leftCluster: {
@@ -202,7 +227,7 @@ const styles = StyleSheet.create({
   rightCluster: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 8,
     marginLeft: "auto",
   },
   navBtn: {
@@ -216,7 +241,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
     paddingVertical: 4,
   },
   searchWrap: {
@@ -236,17 +261,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
     paddingVertical: 0,
   },
-  avatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 1.5,
+  circleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    marginLeft: 4,
   },
   avatarLetter: {
     fontSize: 14,
-    fontWeight: "700",
+    fontWeight: "800",
   },
 });

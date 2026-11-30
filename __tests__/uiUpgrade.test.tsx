@@ -2,6 +2,7 @@ import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { HeroSection, type HeroItem } from "../src/components/hero";
 import { FloatingMiniPlayer, FloatingTabBar } from "../src/components/layout";
+import { TopBar } from "../src/components/TopBar";
 import {
   DownloadsSection,
   FavoritesSection,
@@ -127,9 +128,14 @@ describe("UI Upgrade: Dynamic Theme, Hero Gallery, Sections & Floating Chrome", 
     expect(usePlayer.getState().index).toBe(1);
   });
 
-  test("Home sections render Greeting, Create playlist card, Favorites and Downloads conditionally", async () => {
-    await render(<GreetingHeaderSection />);
+  test("TopBar renders Streak, Account, and Settings actions; Home sections render Greeting, Create playlist, Favorites and Downloads conditionally", async () => {
+    const topView = await render(<TopBar />);
+    expect(screen.getByLabelText("Sign in or account")).toBeTruthy();
     expect(screen.getByLabelText("Open settings")).toBeTruthy();
+    await topView.unmount();
+
+    await render(<GreetingHeaderSection />);
+    expect(screen.getByText(/Good (morning|afternoon|evening)/)).toBeTruthy();
 
     await render(<YourPlaylistsSection />);
     expect(screen.getByLabelText("Create new playlist")).toBeTruthy();
