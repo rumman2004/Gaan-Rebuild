@@ -270,7 +270,17 @@ jest.mock("react-native-gesture-handler", () => {
   const { View } = require("react-native");
   const chain = (): Record<string, () => unknown> => {
     const obj: Record<string, () => unknown> = {};
-    for (const m of ["runOnJS", "enabled", "activeOffsetX", "onStart", "onUpdate", "onEnd", "onFinalize"]) {
+    for (const m of [
+      "runOnJS",
+      "enabled",
+      "minDistance",
+      "activeOffsetX",
+      "activeOffsetY",
+      "onStart",
+      "onUpdate",
+      "onEnd",
+      "onFinalize",
+    ]) {
       obj[m] = () => obj;
     }
     return obj;
@@ -281,6 +291,7 @@ jest.mock("react-native-gesture-handler", () => {
     Gesture: {
       Pan: chain,
       Tap: chain,
+      Race: chain,
     },
   };
 });

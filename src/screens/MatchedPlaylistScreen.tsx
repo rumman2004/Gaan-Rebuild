@@ -11,6 +11,7 @@ import { CollectionHero } from "../components/CollectionHero";
 import { DownloadBadge } from "../components/TrackList";
 import { Artwork, Btn, EqBars, ErrorState, ExplicitBadge, ListSkeleton } from "../components/primitives";
 import { useSongMatches, type MatchState } from "../hooks/useSongMatches";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { trackMenuItems } from "../services/actions";
 import { downloadAll } from "../services/downloadsOrchestrator";
 import { pendingImport } from "../services/importSongs";
@@ -37,6 +38,7 @@ export function MatchedPlaylistScreen({
   const currentId = usePlayer((s) => s.queue[s.index]?.id ?? null);
   const playing = usePlayer((s) => s.playing);
   const liked = useLibrary((s) => s.liked);
+  const { contentBottomPadding } = useFloatingInsets();
 
   const [playlist, setPlaylist] = useState<(ImportedPlaylist & { fromSpotify: boolean }) | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -148,7 +150,7 @@ export function MatchedPlaylistScreen({
       }`;
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: contentBottomPadding }}>
       <CollectionHero
         mark={fromSpotify ? <SpotifyIcon size={22} /> : undefined}
         icon={fromSpotify ? undefined : ListMusic}

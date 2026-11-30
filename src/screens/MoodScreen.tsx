@@ -9,6 +9,7 @@ import { AlbumCard, ArtistCard } from "../components/Cards";
 import { Crate } from "../components/Crate";
 import { Artwork, Btn, ListSkeleton, Shelf, ShelfScroller } from "../components/primitives";
 import { TrackList } from "../components/TrackList";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { getMoodPage, getPlaylistPage } from "../services/musicService";
 import { usePlayer } from "../store/player";
 import { RADII, useTheme } from "../theme";
@@ -22,6 +23,7 @@ const UP_FIRST = 10;
 export function MoodScreen({ params }: { params: string }) {
   const theme = useTheme();
   const playQueue = usePlayer((s) => s.playQueue);
+  const { contentBottomPadding } = useFloatingInsets();
   const meta = moodByParams(params);
 
   const [page, setPage] = useState<MoodPage | null>(null);
@@ -87,7 +89,7 @@ export function MoodScreen({ params }: { params: string }) {
   const shownMix = showAllSongs ? mix : mix.slice(0, UP_FIRST);
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}>
       {/* Category Header */}
       <View style={[styles.hero, { backgroundColor: color }]}>
         <View style={[StyleSheet.absoluteFill, styles.heroScrim]} />

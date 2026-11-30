@@ -7,6 +7,7 @@ import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { Mic, Sparkles } from "lucide-react-native";
 import { useCovers } from "../hooks/useExploreCovers";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { getMoodCovers, getMoods, getPodcasts } from "../services/musicService";
 import { useUI } from "../store/ui";
 import { RADII, useTheme } from "../theme";
@@ -93,6 +94,7 @@ export function ExploreScreen() {
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const navigate = useUI((s) => s.navigate);
+  const { contentBottomPadding } = useFloatingInsets();
   const [moods, setMoods] = useState<MoodEntry[]>(moodCache?.moods ?? FALLBACK_MOODS);
   const [podcastShows, setPodcastShows] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -131,7 +133,7 @@ export function ExploreScreen() {
   return (
     <ScrollView
       showsVerticalScrollIndicator={false}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}
       refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={theme.primary} />
       }

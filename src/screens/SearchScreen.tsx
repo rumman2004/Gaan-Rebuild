@@ -26,6 +26,7 @@ import { RADII, TOUCH_TARGET_MIN, useTheme } from "../theme";
 import type { BrowseItem, SearchFilter, SearchPageResult, SearchRow, SearchSuggestion, Track } from "../types";
 import { fmtTime, shortTitle } from "../utils/format";
 import { Artwork, Btn, ExplicitBadge, ListSkeleton, Pills } from "../components/primitives";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 
 const FILTERS: ReadonlyArray<{ key: SearchFilter; label: string }> = [
   { key: "all", label: "All" },
@@ -47,6 +48,7 @@ const BROWSE_KIND_LABEL: Record<BrowseItem["type"], string> = {
 
 export function SearchScreen() {
   const theme = useTheme();
+  const { contentBottomPadding } = useFloatingInsets();
   const query = useUI((s) => s.searchQuery);
   const setQuery = useUI((s) => s.setSearchQuery);
   const navigate = useUI((s) => s.navigate);
@@ -238,7 +240,7 @@ export function SearchScreen() {
       <ScrollView
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}
       >
         {showSuggestionsOverlay ? (
           <View style={{ paddingHorizontal: 14 }}>

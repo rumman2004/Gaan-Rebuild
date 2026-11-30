@@ -17,6 +17,7 @@ import {
 } from "lucide-react-native";
 import { CollectionHero } from "../components/CollectionHero";
 import { Artwork, Btn, EmptyState, EqBars } from "../components/primitives";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { downloadMenuItems } from "../services/actions";
 import { cancelDownload, startDownload } from "../services/downloadsOrchestrator";
 import { useLibrary, type DownloadItem } from "../store/library";
@@ -34,6 +35,7 @@ export function DownloadsScreen() {
   const playing = usePlayer((s) => s.playing);
   const playQueue = usePlayer((s) => s.playQueue);
   const navigate = useUI((s) => s.navigate);
+  const { contentBottomPadding } = useFloatingInsets();
 
   const items = useMemo(() => Object.values(downloads), [downloads]);
   const doneItems = useMemo(() => items.filter((d) => d.status === "done"), [items]);
@@ -63,7 +65,7 @@ export function DownloadsScreen() {
   };
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}>
       <CollectionHero
         icon={Download}
         kind="Saved offline"

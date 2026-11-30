@@ -15,28 +15,12 @@
  *
  * Android BackHandler is wired to useUI.getState().goBack().
  */
-import React, { useCallback, useEffect, useRef } from "react";
-import {
-  BackHandler,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import {
-  Compass,
-  Library,
-  Music2,
-  Search as SearchIcon,
-} from "lucide-react-native";
+import React from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Music2 } from "lucide-react-native";
 import { useUI } from "../store/ui";
-import { RADII, TOUCH_TARGET_MIN, useTheme } from "../theme";
-import { TopBar } from "../components/TopBar";
-import { Sidebar } from "../components/Sidebar";
-import { PlayerBar } from "../components/PlayerBar";
+import { TOUCH_TARGET_MIN, useTheme } from "../theme";
+import { AppShell } from "../components/layout";
 import { LyricsCenter } from "../components/LyricsCenter";
 import { QueuePanel } from "../components/QueuePanel";
 import { RoomPanel } from "../components/RoomPanel";
@@ -88,68 +72,6 @@ function ActiveScreen({ view }: { view: NavView }) {
     case "podcast":   return view.param ? <PodcastScreen id={view.param} /> : null;
     default:          return <HomeScreen />;
   }
-}
-
-/* ------------------------------------------------------------------ bottom tab bar */
-
-type TabName = "home" | "explore" | "search" | "library";
-
-const TABS: { name: TabName; label: string; icon: React.ComponentType<{ size?: number; color?: string }> }[] = [
-  { name: "home",    label: "Home",    icon: Music2 },
-  { name: "explore", label: "Explore", icon: Compass },
-  { name: "search",  label: "Search",  icon: SearchIcon },
-  { name: "library", label: "Library", icon: Library },
-];
-
-function BottomTabBar() {
-  const theme = useTheme();
-  const insets = useSafeAreaInsets();
-  const view = useUI((s) => s.view);
-  const navigate = useUI((s) => s.navigate);
-
-  const activeTab: TabName =
-    (["home", "explore", "search", "library"] as TabName[]).includes(view.name as TabName)
-      ? (view.name as TabName)
-      : view.name === "playlists"
-      ? "library"
-      : "home";
-
-  return (
-    <View
-      style={[
-        styles.tabBar,
-        {
-          backgroundColor: theme.chromeGlassBg,
-          borderTopColor: theme.hairlineColor,
-          paddingBottom: Math.max(insets.bottom, 8),
-        },
-      ]}
-    >
-      {TABS.map(({ name, label, icon: Icon }) => {
-        const active = activeTab === name;
-        return (
-          <Pressable
-            key={name}
-            onPress={() => navigate({ name })}
-            style={styles.tabItem}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: active }}
-            accessibilityLabel={label}
-          >
-            <Icon size={22} color={active ? theme.accent : theme.inkDim} />
-            <Text
-              style={[
-                styles.tabLabel,
-                { color: active ? theme.accent : theme.inkDim },
-              ]}
-            >
-              {label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
 }
 
 /* ------------------------------------------------------------------ right rail (tablet) */
@@ -220,64 +142,20 @@ function NowPlayingDetails() {
 /* ------------------------------------------------------------------ navigator */
 
 export function RootNavigator() {
-  const theme = useTheme();
-  const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const isTablet = width >= 768;
-
-  const view         = useUI((s) => s.view);
+  const view = useUI((s) => s.view);
   const settingsOpen = useUI((s) => s.settingsOpen);
-  const lyricsOpen   = useUI((s) => s.lyricsOpen);
-  const goBack       = useUI((s) => s.goBack);
+  const lyricsOpen = useUI((s) => s.lyricsOpen);
 
-  /* Android hardware back button */
-  useEffect(() => {
-    if (Platform.OS !== "android") return;
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      return goBack();
-    });
-    return () => sub.remove();
-  }, [goBack]);
-
-  /* Phone layout */
-  if (!isTablet) {
-    return (
-      <View style={[styles.root, { backgroundColor: theme.base }]}>
-        <TopBar />
-
-        <View style={styles.mainArea}>
-          {settingsOpen ? (
-            <SettingsScreen />
-          ) : lyricsOpen ? (
-            <LyricsCenter />
-          ) : (
-            <ActiveScreen view={view} />
-          )}
-        </View>
-
-        <PlayerBar />
-        <BottomTabBar />
-      </View>
-    );
-  }
-
-  /* Tablet layout */
   return (
-    <View style={[styles.root, { backgroundColor: theme.base }]}>
-      <TopBar />
-      <View style={styles.tabletBody}>
-        <Sidebar />
-        <View style={styles.tabletMain}>
-          {settingsOpen ? (
-            <SettingsScreen />
-          ) : (
-            <ActiveScreen view={view} />
-          )}
-        </View>
-        <RightRailPanel />
-      </View>
-      <PlayerBar />
-    </View>
+    <AppShell rightRail={<RightRailPanel />}>
+      {settingsOpen ? (
+        <SettingsScreen />
+      ) : lyricsOpen ? (
+        <LyricsCenter />
+      ) : (
+        <ActiveScreen view={view} />
+      )}
+    </AppShell>
   );
 }
 

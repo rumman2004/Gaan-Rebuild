@@ -61,6 +61,10 @@ Tracks all modular UI components, props, theme tokens, and third-party React Nat
 | --- | --- | --- |
 | `ScreenHeader` | `title`, `subtitle`, `onBack`, `rightSlot`, `style` | Library, Explore, Playlist, Album, Search sub-screens |
 | `SectionHeader` | `title`, `subtitle`, `eyebrow`, `onEyebrowPress`, `actionLabel`, `onSeeAll`, `rightSlot`, `style` | All Home screen sections & horizontal shelves |
+| `AppShell` | `children`, `rightRail` | Responsive phone/tablet chrome wrapper (`RootNavigator.tsx`) |
+| `FloatingTabBar` | — | Detached pill tab bar with iOS BlurView + Reanimated active pill |
+| `FloatingMiniPlayer` | `bottomOverride?: number` | Detached floating mini player with swipe-up expand & swipe L/R track skip |
+| `useFloatingInsets` | hook (`src/hooks/useFloatingInsets.ts`) | Computes dynamic bottom padding for scrollable screens cleanly above both floating bars |
 
 ---
 

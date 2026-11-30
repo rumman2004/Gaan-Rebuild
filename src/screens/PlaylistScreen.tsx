@@ -24,6 +24,7 @@ import { PlaylistFilterBar } from "../components/PlaylistFilterBar";
 import { Artwork, Btn, EmptyState, ListSkeleton } from "../components/primitives";
 import { TrackList } from "../components/TrackList";
 import { usePlaylistFilter } from "../hooks/usePlaylistFilter";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { playlistHeaderItems, playlistMenuItems, trackMenuItems } from "../services/actions";
 import { getPlaylistRecommendations } from "../services/aiRecs";
 import { downloadAll } from "../services/downloadsOrchestrator";
@@ -43,6 +44,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
   const addToPlaylist = useLibrary((s) => s.addToPlaylist);
   const playQueue = usePlayer((s) => s.playQueue);
   const navigate = useUI((s) => s.navigate);
+  const { contentBottomPadding } = useFloatingInsets();
   const toast = useUI((s) => s.toast);
 
   const tracks = playlist?.tracks ?? [];
@@ -157,7 +159,7 @@ export function PlaylistScreen({ playlistId }: { playlistId: string }) {
   };
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}>
       <CollectionHero
         icon={onDevice ? HardDrive : ListMusic}
         kind={onDevice ? "On this device" : "Your playlist"}

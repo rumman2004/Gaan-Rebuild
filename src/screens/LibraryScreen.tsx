@@ -19,6 +19,7 @@ import { SpotifyIcon } from "../components/BrandMark";
 import { CreateMenuButton } from "../components/CreateMenuButton";
 import { PlaylistStack } from "../components/PlaylistStack";
 import { Artwork, CollectionSleeveArt, EmptyState, Pills } from "../components/primitives";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { useLibrary } from "../store/library";
 import { usePlayer } from "../store/player";
 import { useSpotify } from "../store/spotify";
@@ -33,6 +34,7 @@ export function LibraryScreen() {
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const navigate = useUI((s) => s.navigate);
+  const { contentBottomPadding } = useFloatingInsets();
 
   const liked = useLibrary((s) => s.liked);
   const playlists = useLibrary((s) => s.playlists);
@@ -92,7 +94,7 @@ export function LibraryScreen() {
   );
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}>
       <View style={styles.header}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           <Library size={24} color={theme.inkHi} />

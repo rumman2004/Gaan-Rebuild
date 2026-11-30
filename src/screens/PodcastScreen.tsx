@@ -5,6 +5,7 @@ import React, { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Mic, MoreHorizontal, Play } from "lucide-react-native";
 import { Artwork, Btn, EqBars, ErrorState, ListSkeleton, ShelfSkeleton } from "../components/primitives";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { trackMenuItems } from "../services/actions";
 import { getPodcast } from "../services/musicService";
 import { usePlayer, useTrackPlayback } from "../store/player";
@@ -57,6 +58,7 @@ function EpisodeRow({ episode }: { episode: PodcastEpisode }) {
 
 export function PodcastScreen({ id }: { id: string }) {
   const theme = useTheme();
+  const { contentBottomPadding } = useFloatingInsets();
   const [page, setPage] = useState<PodcastPage | null>(null);
   const [error, setError] = useState(false);
   const [nonce, setNonce] = useState(0);
@@ -95,7 +97,7 @@ export function PodcastScreen({ id }: { id: string }) {
   const latest = page.episodes[0];
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}>
       <View style={styles.headerCard}>
         <Artwork src={page.thumb} size={132} radius={16} iconSize={38} />
         <View style={{ flex: 1, minWidth: 0, gap: 6 }}>

@@ -26,6 +26,7 @@ import {
 import { CollectionHero } from "../components/CollectionHero";
 import { CoverStack } from "../components/CoverStack";
 import { Artwork, Btn, EmptyState, Pills } from "../components/primitives";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { TrackList } from "../components/TrackList";
 import { trackMenuItems } from "../services/actions";
 import {
@@ -59,6 +60,7 @@ type Sort = "title" | "artist" | "recent";
 export function LocalMusicScreen({ param }: { param?: string }) {
   const theme = useTheme();
   const { width } = useWindowDimensions();
+  const { contentBottomPadding } = useFloatingInsets();
   const filterNonMusicAudio = useSettings((s) => s.filterNonMusicAudio);
   const setLocalMusicFolder = useSettings((s) => s.setLocalMusicFolder);
   const navigate = useUI((s) => s.navigate);
@@ -250,7 +252,7 @@ export function LocalMusicScreen({ param }: { param?: string }) {
 
   if (!lib || (lib.folders.length === 0 && opened.length === 0)) {
     return (
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}>
         <EmptyState
           icon={FolderOpen}
           title="Play your own audio files"
@@ -274,7 +276,7 @@ export function LocalMusicScreen({ param }: { param?: string }) {
     const everything = lib.tracks.map(localToTrack);
     const facts = collectionFacts(everything);
     return (
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}>
         <CollectionHero
           icon={HardDrive}
           kind="On this device"
@@ -354,7 +356,7 @@ export function LocalMusicScreen({ param }: { param?: string }) {
   const facts = collectionFacts(scoped.map(localToTrack));
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}>
       <CollectionHero
         icon={openPath === OPENED ? FileAudio : FolderOpen}
         kind="Local Music"

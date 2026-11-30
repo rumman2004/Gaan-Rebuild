@@ -14,6 +14,7 @@ import Svg, { Defs, LinearGradient as SvgGradient, Path, Stop } from "react-nati
 import type { ViewShotRef } from "react-native-view-shot";
 import { ReplayStoryCard } from "../components/ReplayStoryCard";
 import { Artwork, Btn, EmptyState, Pills } from "../components/primitives";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import * as statsSvc from "../services/stats";
 import { peekArtistMeta, resolveArtistMeta } from "../store/artistMeta";
 import { useJournal } from "../store/journal";
@@ -127,6 +128,7 @@ const skyAt = (h: number): string =>
 export function ReplayScreen() {
   const theme = useTheme();
   const { width } = useWindowDimensions();
+  const { contentBottomPadding } = useFloatingInsets();
   const journal = useJournal((s) => s.entries);
   const { history, liked, playlists } = useLibrary();
   const playQueue = usePlayer((s) => s.playQueue);
@@ -258,7 +260,7 @@ export function ReplayScreen() {
   };
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}>
       <View style={styles.header}>
         <Text style={[styles.pageTitle, { color: theme.inkHi }]}>Replay</Text>
         <Text style={{ fontSize: 13.5, color: theme.inkDim, marginTop: 2 }}>{label}</Text>

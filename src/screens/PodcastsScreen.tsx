@@ -5,6 +5,7 @@ import React, { useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Mic } from "lucide-react-native";
 import { Artwork, PlayOverlay, Shelf, ShelfScroller, ShelfSkeleton } from "../components/primitives";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { trackMenuItems } from "../services/actions";
 import { getPodcasts } from "../services/musicService";
 import { usePlayer } from "../store/player";
@@ -15,6 +16,7 @@ import type { PodcastShelf } from "../types";
 export function PodcastsScreen() {
   const theme = useTheme();
   const navigate = useUI((s) => s.navigate);
+  const { contentBottomPadding } = useFloatingInsets();
   const playQueue = usePlayer((s) => s.playQueue);
   const [shelves, setShelves] = useState<PodcastShelf[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -41,7 +43,7 @@ export function PodcastsScreen() {
   return (
     <ScrollView
       showsVerticalScrollIndicator={false}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}
       refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={theme.primary} />
       }

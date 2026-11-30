@@ -6,6 +6,7 @@ import React, { useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { reloadHomeFeed } from "../services/recs/feed";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { useDynamicTheme, useTheme } from "../theme";
 import {
   BecauseYouListenedToSection,
@@ -50,6 +51,7 @@ export const HOME_SECTIONS: HomeSectionConfig[] = [
 export function HomeScreen() {
   const theme = useTheme();
   const dyn = useDynamicTheme();
+  const { contentBottomPadding } = useFloatingInsets();
   const [refreshing, setRefreshing] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState(0);
 
@@ -72,7 +74,7 @@ export function HomeScreen() {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}

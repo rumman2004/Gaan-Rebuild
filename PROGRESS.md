@@ -20,5 +20,8 @@
   - Created 15 independent section files under `src/components/sections/` (`HorizontalShelf`, `GreetingHeaderSection`, `HomeHeroSection`, `QuickPicksSection`, `RecommendedForYouSection`, `YourPlaylistsSection`, `RecentlyPlayedSection`, `BecauseYouListenedToSection`, `NewReleasesSection`, `TrendingSection`, `TopArtistsSection`, `BrowseByGenreMoodSection`, `FavoritesSection`, `DownloadsSection`, `YtmDiscoverSection`).
   - Replaced monolithic `HomeScreen.tsx` with `HOME_SECTIONS` config-driven rendering + dynamic cover wash gradient + pull-to-refresh.
   - All horizontal lists virtualized via `FlatList` with `getItemLayout` where fixed-width and `expo-image` memory+disk caching.
-- [ ] **Task 4 — Floating Tab Bar, Floating Mini Player, `AppShell`, `useFloatingInsets`**
+- [x] **Task 4 — Floating Tab Bar, Floating Mini Player, `AppShell`, `useFloatingInsets`**
+  - Added `src/hooks/useFloatingInsets.ts` tracking safe areas, active track state, and keyboard visibility.
+  - Built detached `FloatingTabBar` (`expo-blur` on iOS, translucent fallback on Android, Reanimated spring indicator pill) and `FloatingMiniPlayer` (animated enter/collapse, subtle dynamic cover border glow, tap/swipe-up to expand Full Player, swipe L/R skip, progress bar).
+  - Built `AppShell`, integrated with `RootNavigator.tsx` & `PlayerBar.tsx` (preserving Tablet 3-column bar), and wired `contentBottomPadding` across all scrollable screens.
 - [ ] **Task 6 — Final Polish, Performance Audit & Build/Test Verification**

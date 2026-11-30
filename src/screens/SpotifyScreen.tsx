@@ -8,6 +8,7 @@ import { SpotifyIcon } from "../components/BrandMark";
 import { CollectionHero } from "../components/CollectionHero";
 import { CoverStack } from "../components/CoverStack";
 import { Btn } from "../components/primitives";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { connectSpotifyFlow, spotifyUrl, useSpotify } from "../store/spotify";
 import { useUI } from "../store/ui";
 import { useTheme } from "../theme";
@@ -16,6 +17,7 @@ import { plural } from "../utils/format";
 export function SpotifyScreen() {
   const theme = useTheme();
   const { width } = useWindowDimensions();
+  const { contentBottomPadding } = useFloatingInsets();
   const status = useSpotify((s) => s.status);
   const playlists = useSpotify((s) => s.playlists);
   const connecting = useSpotify((s) => s.connecting);
@@ -50,7 +52,7 @@ export function SpotifyScreen() {
 
   if (!status.connected || status.problem) {
     return (
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: contentBottomPadding }}>
         <CollectionHero
           mark={<SpotifyIcon size={24} />}
           light="#1ed760"
@@ -82,7 +84,7 @@ export function SpotifyScreen() {
   }
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: contentBottomPadding }}>
       <CollectionHero
         mark={<SpotifyIcon size={24} />}
         light="#1ed760"

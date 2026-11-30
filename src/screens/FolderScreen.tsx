@@ -9,6 +9,7 @@ import { Folder, FolderX, MoreHorizontal, Play, Plus, Shuffle } from "lucide-rea
 import { CollectionHero } from "../components/CollectionHero";
 import { PlaylistStack, coversOf } from "../components/PlaylistStack";
 import { Artwork, Btn, EmptyState } from "../components/primitives";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { useLibrary } from "../store/library";
 import { usePlayer } from "../store/player";
 import { useUI } from "../store/ui";
@@ -22,6 +23,7 @@ export function FolderScreen({ folderId }: { folderId: string }) {
   const folder = useLibrary((s) => s.folders.find((f) => f.id === folderId));
   const playlists = useLibrary((s) => s.playlists);
   const navigate = useUI((s) => s.navigate);
+  const { contentBottomPadding } = useFloatingInsets();
 
   if (!folder) {
     return (
@@ -54,7 +56,7 @@ export function FolderScreen({ folderId }: { folderId: string }) {
   const cardSize = width >= 768 ? 168 : Math.floor((width - 44) / 2);
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}>
       <CollectionHero
         icon={Folder}
         kind="Folder"

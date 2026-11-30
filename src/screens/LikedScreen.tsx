@@ -9,6 +9,7 @@ import { PlaylistFilterBar } from "../components/PlaylistFilterBar";
 import { TrackList } from "../components/TrackList";
 import { Btn, EmptyState } from "../components/primitives";
 import { usePlaylistFilter } from "../hooks/usePlaylistFilter";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { useLibrary } from "../store/library";
 import { usePlayer } from "../store/player";
 import { useUI } from "../store/ui";
@@ -17,6 +18,7 @@ import { collectionFacts } from "../utils/collection";
 export function LikedScreen() {
   const liked = useLibrary((s) => s.liked);
   const navigate = useUI((s) => s.navigate);
+  const { contentBottomPadding } = useFloatingInsets();
   const facts = collectionFacts(liked);
   const filter = usePlaylistFilter(liked, { allowCustom: false, defaultSort: "recent" });
   const displayTracks = filter.filteredTracks;
@@ -32,7 +34,7 @@ export function LikedScreen() {
   };
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}>
       <CollectionHero
         icon={Heart}
         kind="Liked by you"

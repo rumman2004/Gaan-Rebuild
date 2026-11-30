@@ -7,6 +7,7 @@ import { Download, ListPlus, MoreHorizontal, Play, Plus, Shuffle } from "lucide-
 import { PlaylistHero } from "../components/PlaylistHero";
 import { Btn, ErrorState, ListSkeleton, ShelfSkeleton } from "../components/primitives";
 import { TrackList } from "../components/TrackList";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { copyLink } from "../services/actions";
 import { downloadAll } from "../services/downloadsOrchestrator";
 import { getPlaylistPage } from "../services/musicService";
@@ -21,6 +22,7 @@ export function RemotePlaylistScreen({ playlistId }: { playlistId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const playQueue = usePlayer((s) => s.playQueue);
+  const { contentBottomPadding } = useFloatingInsets();
 
   useEffect(() => {
     let alive = true;
@@ -98,7 +100,7 @@ export function RemotePlaylistScreen({ playlistId }: { playlistId: string }) {
   };
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: contentBottomPadding }}>
       <PlaylistHero thumb={page.thumb} title={page.title} credit={page.credit} meta={page.meta}>
         <Btn variant="white" icon={Play} disabled={!tracks.length} onPress={() => playQueue(tracks, 0)}>
           Play

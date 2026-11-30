@@ -9,6 +9,7 @@ import { Disc3, Download, ListPlus, MoreHorizontal, Play, Shuffle, User } from "
 import { Btn, ErrorState, ListSkeleton, ShelfSkeleton } from "../components/primitives";
 import { TrackList } from "../components/TrackList";
 import { copyLink, queueAlbum } from "../services/actions";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { downloadAll } from "../services/downloadsOrchestrator";
 import { getAlbum } from "../services/musicService";
 import { youtubeAlbumLink } from "../services/playlistShare";
@@ -29,6 +30,7 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
 
   const playQueue = usePlayer((s) => s.playQueue);
   const navigate = useUI((s) => s.navigate);
+  const { contentBottomPadding } = useFloatingInsets();
   const palette = useArtworkPalette(data?.album.thumb ?? null);
 
   useEffect(() => {
@@ -121,7 +123,7 @@ export function AlbumScreen({ albumId }: { albumId: string }) {
   const bg = tripletToRgb(palette.background);
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { backgroundColor: bg }]}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { backgroundColor: bg, paddingBottom: contentBottomPadding }]}>
       <View style={styles.hero}>
         {coverUri ? (
           <Image source={{ uri: coverUri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} />

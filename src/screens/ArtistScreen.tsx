@@ -9,6 +9,7 @@ import { Check, Heart, ListPlus, MoreHorizontal, Play, Shuffle, User } from "luc
 import { AlbumCard, ArtistCard, PlaylistCardView, TrackCard } from "../components/Cards";
 import { Btn, ErrorState, ListSkeleton, Shelf, ShelfScroller, ShelfSkeleton } from "../components/primitives";
 import { TrackList } from "../components/TrackList";
+import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { getArtistPage } from "../services/musicService";
 import { useLibrary } from "../store/library";
 import { usePlayer } from "../store/player";
@@ -29,6 +30,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
   const [aboutExpanded, setAboutExpanded] = useState(false);
 
   const playQueue = usePlayer((s) => s.playQueue);
+  const { contentBottomPadding } = useFloatingInsets();
   const followed = useLibrary((s) => s.followedArtists.some((a) => a.id === artistId));
 
   useEffect(() => {
@@ -106,7 +108,7 @@ export function ArtistScreen({ artistId }: { artistId: string }) {
   };
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, { paddingBottom: contentBottomPadding }]}>
       {/* Full-bleed Photo Hero */}
       <View style={[styles.hero, { backgroundColor: theme.elevated }]}>
         {photoUri ? (
