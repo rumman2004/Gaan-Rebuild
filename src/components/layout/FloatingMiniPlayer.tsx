@@ -163,12 +163,12 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
 
           <Pressable
             onPress={(e) => {
-              e.stopPropagation();
+              e?.stopPropagation?.();
               void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               useUI.getState().openPlaylistPicker([track]);
             }}
             onLongPress={(e) => {
-              e.stopPropagation();
+              e?.stopPropagation?.();
               void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
               toggleLike(track);
             }}
@@ -186,7 +186,7 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
 
           <Pressable
             onPress={(e) => {
-              e.stopPropagation();
+              e?.stopPropagation?.();
               void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               toggle();
             }}
@@ -206,7 +206,7 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
 
           <Pressable
             onPress={(e) => {
-              e.stopPropagation();
+              e?.stopPropagation?.();
               skipNext();
             }}
             hitSlop={6}

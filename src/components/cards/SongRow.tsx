@@ -106,7 +106,7 @@ export const SongRow = React.memo(function SongRow({
       {showLike ? (
         <Pressable
           onPress={(e) => {
-            e.stopPropagation();
+            e?.stopPropagation?.();
             void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             toggleLike(track);
           }}
@@ -122,7 +122,7 @@ export const SongRow = React.memo(function SongRow({
       {showMore ? (
         <Pressable
           onPress={(e) => {
-            e.stopPropagation();
+            e?.stopPropagation?.();
             openMenu();
           }}
           hitSlop={6}

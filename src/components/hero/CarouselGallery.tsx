@@ -141,7 +141,7 @@ function CarouselCard({
             {active ? (
               <Pressable
                 onPress={(e) => {
-                  e.stopPropagation();
+                  e?.stopPropagation?.();
                   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                   onPlay();
                 }}

@@ -24,4 +24,7 @@
   - Added `src/hooks/useFloatingInsets.ts` tracking safe areas, active track state, and keyboard visibility.
   - Built detached `FloatingTabBar` (`expo-blur` on iOS, translucent fallback on Android, Reanimated spring indicator pill) and `FloatingMiniPlayer` (animated enter/collapse, subtle dynamic cover border glow, tap/swipe-up to expand Full Player, swipe L/R skip, progress bar).
   - Built `AppShell`, integrated with `RootNavigator.tsx` & `PlayerBar.tsx` (preserving Tablet 3-column bar), and wired `contentBottomPadding` across all scrollable screens.
-- [ ] **Task 6 — Final Polish, Performance Audit & Build/Test Verification**
+- [x] **Task 6 — Final Polish, Performance Audit & Build/Test Verification**
+  - Guarded nested press handlers (`e?.stopPropagation?.()`), verified >=44pt touch targets, memoized cards, Reanimated UI-thread animations, and dynamic WCAG contrast math.
+  - Added `__tests__/uiUpgrade.test.tsx` covering dynamic cover theme contrast math, `HeroSection` variants & states, `FloatingTabBar`, `FloatingMiniPlayer`, and Home sections.
+  - Verified `npm run typecheck` (0 errors), `npm run lint` (0 errors), `npm test` (10 suites, 48/48 tests passing), iOS autolinking resolution (`expo-modules-autolinking resolve --platform ios`), and Android debug APK build (`BUILD SUCCESSFUL`).
