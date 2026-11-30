@@ -249,6 +249,65 @@ export const RADII = {
 
 export const TOUCH_TARGET_MIN = 44;
 
+export const SHADOWS = {
+  none: {
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
+  },
+  sm: {
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.16,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  md: {
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.24,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  lg: {
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.34,
+    shadowRadius: 20,
+    elevation: 12,
+  },
+} as const;
+
+export const TYPOGRAPHY = {
+  display: { fontSize: 30, fontWeight: "900" as const, letterSpacing: -0.9, lineHeight: 36 },
+  h1: { fontSize: 24, fontWeight: "800" as const, letterSpacing: -0.6, lineHeight: 30 },
+  h2: { fontSize: 20, fontWeight: "800" as const, letterSpacing: -0.4, lineHeight: 26 },
+  h3: { fontSize: 16.5, fontWeight: "700" as const, letterSpacing: -0.25, lineHeight: 22 },
+  body: { fontSize: 14.5, fontWeight: "600" as const, letterSpacing: -0.1, lineHeight: 20 },
+  sub: { fontSize: 13, fontWeight: "500" as const, letterSpacing: 0, lineHeight: 18 },
+  caption: { fontSize: 11.5, fontWeight: "500" as const, letterSpacing: 0.1, lineHeight: 16 },
+  eyebrow: { fontSize: 11, fontWeight: "800" as const, letterSpacing: 1.0, lineHeight: 14, textTransform: "uppercase" as const },
+} as const;
+
+export const MOTION = {
+  fast: 150,
+  normal: 260,
+  slow: 480,
+  themeTransition: 480,
+  spring: {
+    damping: 20,
+    stiffness: 220,
+    mass: 0.85,
+  },
+  springSnappy: {
+    damping: 22,
+    stiffness: 320,
+    mass: 0.75,
+  },
+} as const;
+
 export const CARD_PASTELS = [
   "#F4D9C6",
   "#D9E6D8",

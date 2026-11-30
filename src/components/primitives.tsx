@@ -129,7 +129,7 @@ export function Artwork({
       ]}
     >
       {uri ? (
-        <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={160} />
+        <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" transition={160} />
       ) : (
         <Music2 size={iconSize} color={theme.inkGhost} />
       )}

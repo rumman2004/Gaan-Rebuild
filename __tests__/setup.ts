@@ -199,6 +199,73 @@ jest.mock("expo-image", () => {
   return { Image: View };
 });
 
+jest.mock("expo-blur", () => {
+  const { View } = require("react-native");
+  return { BlurView: View };
+});
+
+jest.mock("react-native-reanimated", () => {
+  const React = require("react");
+  const { View, Text, ScrollView, Pressable } = require("react-native");
+  const identity = (v: unknown) => v;
+  const Animated = {
+    View,
+    Text,
+    ScrollView,
+    createAnimatedComponent: (Comp: React.ComponentType<any>) => Comp,
+    Pressable,
+  };
+  return {
+    __esModule: true,
+    default: Animated,
+    useSharedValue: (init: unknown) => ({ value: init }),
+    useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
+    useAnimatedProps: (fn: () => Record<string, unknown>) => fn(),
+    useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
+    withTiming: (toValue: unknown, _cfg?: unknown, cb?: (finished: boolean) => void) => {
+      if (cb) cb(true);
+      return toValue;
+    },
+    withSpring: (toValue: unknown, _cfg?: unknown, cb?: (finished: boolean) => void) => {
+      if (cb) cb(true);
+      return toValue;
+    },
+    withRepeat: identity,
+    withSequence: (...vals: unknown[]) => vals[vals.length - 1],
+    withDelay: (_d: number, val: unknown) => val,
+    cancelAnimation: jest.fn(),
+    interpolate: (v: number, input: number[], output: number[]) => {
+      if (!input.length || !output.length) return v;
+      if (v <= input[0]!) return output[0]!;
+      const last = input.length - 1;
+      if (v >= input[last]!) return output[last]!;
+      for (let i = 0; i < last; i++) {
+        if (v >= input[i]! && v <= input[i + 1]!) {
+          const span = input[i + 1]! - input[i]! || 1;
+          const t = (v - input[i]!) / span;
+          return output[i]! + t * (output[i + 1]! - output[i]!);
+        }
+      }
+      return output[0]!;
+    },
+    interpolateColor: (_v: number, _input: number[], output: string[]) => output[0] ?? "#000000",
+    Extrapolation: { CLAMP: "clamp", EXTEND: "extend", IDENTITY: "identity" },
+    Easing: {
+      linear: (t: number) => t,
+      ease: (t: number) => t,
+      quad: (t: number) => t * t,
+      cubic: (t: number) => t * t * t,
+      sin: (t: number) => t,
+      inOut: (fn: (t: number) => number) => fn,
+      out: (fn: (t: number) => number) => fn,
+      in: (fn: (t: number) => number) => fn,
+    },
+    runOnJS: (fn: (...args: any[]) => any) => fn,
+    FadeIn: { duration: () => ({}) },
+    FadeOut: { duration: () => ({}) },
+  };
+});
+
 jest.mock("react-native-gesture-handler", () => {
   const { View } = require("react-native");
   const chain = (): Record<string, () => unknown> => {
