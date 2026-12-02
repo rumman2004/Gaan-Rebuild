@@ -1,4 +1,4 @@
-import { setPlaybackAudioAllowed, playbackAudioAllowed } from "../src/services/playbackSync/audioGate";
+import { setPlaybackAudioAllowed, playbackAudioAllowed, canResumePlaybackAudio } from "../src/services/playbackSync/audioGate";
 import {
   createPlaybackAudioAdapter,
   getPlaybackCoordinator,
@@ -11,6 +11,7 @@ import { MobilePlaybackCoordinator, type PlaybackEnvironment } from "../src/serv
 import { projectedRemotePositionSec } from "../src/services/playbackSync/remoteProgress";
 import * as audioBridge from "../src/services/audioBridge";
 import { engineBoot, silenceAudio } from "../src/services/audio";
+import * as auth from "../src/services/auth";
 import { getSupabaseClient, sessionInfoSync } from "../src/services/auth";
 import { usePlayer } from "../src/store/player";
 import {
@@ -72,6 +73,7 @@ describe("Phase 3 & 4 audio gating, active player routing, and remote progress",
 
   afterEach(async () => {
     await stopPlaybackCoordinator(true);
+    jest.restoreAllMocks();
     jest.useRealTimers();
   });
 
@@ -101,11 +103,13 @@ describe("Phase 3 & 4 audio gating, active player routing, and remote progress",
 
   test("routes user playback commands when phone is connected and silences immediately on ownership loss", async () => {
     useSession.setState({ mode: "account", userId: USER, loaded: true, freshInstall: false });
+    jest.spyOn(auth, "sessionInfoSync").mockReturnValue({ mode: "account", userId: USER, username: null,
+      displayName: null, suggestedDisplayName: undefined, freshInstall: false, needsUsername: false });
     installPlayerRouting();
 
     const netHook: { listener: ((ok: boolean) => void) | null } = { listener: null };
     const transport = new SimulatedPlaybackTransport();
-    transport.value = response(state({ activeDeviceId: DEVICE, activeInstanceId: INSTANCE, playing: true }));
+    transport.value = response(state({ activeDeviceId: DEVICE, activeInstanceId: INSTANCE, playing: false }));
 
     const env: PlaybackEnvironment = {
       userId: () => useSession.getState().mode === "account" ? useSession.getState().userId : null,
@@ -172,12 +176,37 @@ describe("Phase 3 & 4 audio gating, active player routing, and remote progress",
     expect(stopSpy).toHaveBeenCalledWith("A");
     expect(isRemotePlayback(usePlayback.getState())).toBe(true);
     expect(remoteDeviceLabel(usePlayback.getState())).toBe("Computer");
+    setPlaybackAudioAllowed(true);
+    expect(canResumePlaybackAudio()).toBe(false);
 
     // Losing network in account mode transitions to reconnecting & keeps audio silenced
     netHook.listener?.(false);
     await flushMicrotasks();
     expect(usePlayback.getState().phase).toBe("reconnecting");
     expect(playbackAudioAllowed()).toBe(false);
+  });
+
+  test("hard-stops or mutes both native decks when the stop barrier times out", async () => {
+    engineBoot();
+    const finishStops: (() => void)[] = [];
+    const stopSpy = jest.spyOn(audioBridge, "stopNativeDeck")
+      .mockImplementation(() => new Promise<void>((resolve) => { finishStops.push(resolve); }));
+    const pauseSpy = jest.spyOn(audioBridge, "pauseNativeDeck");
+    const volumeSpy = jest.spyOn(audioBridge, "setNativeDeckVolume");
+
+    const stopping = silenceAudio();
+    const timeout = expect(stopping).rejects.toMatchObject({ code: "PLAYBACK_AUDIO_TIMEOUT" });
+    await jest.advanceTimersByTimeAsync(1500);
+    await timeout;
+    expect(pauseSpy).toHaveBeenCalledWith("A");
+    expect(pauseSpy).toHaveBeenCalledWith("B");
+    expect(volumeSpy).toHaveBeenCalledWith("A", 0);
+    expect(volumeSpy).toHaveBeenCalledWith("B", 0);
+    finishStops.forEach((finish) => finish());
+    await Promise.resolve();
+    stopSpy.mockRestore();
+    pauseSpy.mockRestore();
+    volumeSpy.mockRestore();
   });
 
   test("excludes offline owners from remoteDeviceLabel and projects remote timeline without drift beyond duration", () => {
@@ -219,7 +248,7 @@ describe("Phase 3 & 4 audio gating, active player routing, and remote progress",
     expect(getSupabaseClient()).toBeNull();
     expect(useSettings.getState().autoplay).toBe(true);
     expect(playbackAudioAllowed()).toBe(true);
-    usePlayer.getState().playTrack(TRACK);
+    usePlayer.getState().playTrack({ ...TRACK, localPath: "file:///mock/song.m4a" });
     expect(usePlayer.getState().queue[0]?.id).toBe(TRACK.id);
     expect(usePlayer.getState().playing).toBe(true);
   });

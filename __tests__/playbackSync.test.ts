@@ -128,4 +128,18 @@ describe("portable playback service with simulated transport", () => {
     expect(service.getState()).toMatchObject({ hasLease: false, phase: "reconnecting" });
     expect(audio.silence).toHaveBeenCalled();
   });
+
+  test("rejects a lease response from an older owner epoch", async () => {
+    transport.value = response(state({ activeDeviceId: DEVICE, activeInstanceId: INSTANCE }));
+    await start();
+    const request = jest.spyOn(transport, "request").mockImplementation(async (action, payload, requestId) => {
+      if (action === "lease") {
+        return response(state({ activeDeviceId: DEVICE, activeInstanceId: INSTANCE, ownerEpoch: 0, leaseUntilMs: Date.now() + 12000 }));
+      }
+      return SimulatedPlaybackTransport.prototype.request.call(transport, action, payload, requestId);
+    });
+    await expect(service.request("lease", { epoch: 1 })).rejects.toThrow("PLAYBACK_STALE_STATE");
+    expect(audio.silence).toHaveBeenCalled();
+    request.mockRestore();
+  });
 });
