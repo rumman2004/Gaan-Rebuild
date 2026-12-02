@@ -147,38 +147,38 @@ class GaanAudioModule : Module() {
         p.stop()
         p.clearMediaItems()
       }
+    }
 
-      AsyncFunction("setPlaybackLeaseRequired") { required: Boolean ->
-        runOnMainSync {
-          playbackLeaseRequired = required
-          if (!required) clearPlaybackLeaseState(stopAudio = false, emitExpiry = false)
+    AsyncFunction("setPlaybackLeaseRequired") { required: Boolean ->
+      runOnMainSync {
+        playbackLeaseRequired = required
+        if (!required) clearPlaybackLeaseState(stopAudio = false, emitExpiry = false)
+      }
+    }
+
+    AsyncFunction("setPlaybackLease") { accountId: String, instanceId: String, ownerEpoch: Double, durationMs: Double ->
+      runOnMainSync {
+        val epoch = ownerEpoch.toLong()
+        if (ownerEpoch != epoch.toDouble() || epoch < 0L) throw IllegalArgumentException("PLAYBACK_INVALID_LEASE")
+        if (playbackLeaseAccount != null && playbackLeaseAccount != accountId) {
+          playbackLeaseEpoch = -1L
+          playbackLeaseInstance = null
         }
+        if (epoch < playbackLeaseEpoch) throw IllegalStateException("PLAYBACK_STALE_STATE")
+        playbackLeaseRequired = true
+        playbackLeaseAccount = accountId
+        playbackLeaseInstance = instanceId
+        playbackLeaseEpoch = epoch
+        playbackLeaseDeadlineElapsed = SystemClock.elapsedRealtime() + durationMs.toLong().coerceAtLeast(0L)
+        GaanMediaBus.playbackLeaseEpoch = epoch
+        GaanMediaBus.playbackLeaseDeadlineElapsed = playbackLeaseDeadlineElapsed
+        armLeaseWatchdog()
+        GaanMediaBus.service?.schedulePlaybackLeaseExpiry(playbackLeaseDeadlineElapsed, epoch)
       }
+    }
 
-      AsyncFunction("setPlaybackLease") { accountId: String, instanceId: String, ownerEpoch: Double, durationMs: Double ->
-        runOnMainSync {
-          val epoch = ownerEpoch.toLong()
-          if (ownerEpoch != epoch.toDouble() || epoch < 0L) throw IllegalArgumentException("PLAYBACK_INVALID_LEASE")
-          if (playbackLeaseAccount != null && playbackLeaseAccount != accountId) {
-            playbackLeaseEpoch = -1L
-            playbackLeaseInstance = null
-          }
-          if (epoch < playbackLeaseEpoch) throw IllegalStateException("PLAYBACK_STALE_STATE")
-          playbackLeaseRequired = true
-          playbackLeaseAccount = accountId
-          playbackLeaseInstance = instanceId
-          playbackLeaseEpoch = epoch
-          playbackLeaseDeadlineElapsed = SystemClock.elapsedRealtime() + durationMs.toLong().coerceAtLeast(0L)
-          GaanMediaBus.playbackLeaseEpoch = epoch
-          GaanMediaBus.playbackLeaseDeadlineElapsed = playbackLeaseDeadlineElapsed
-          armLeaseWatchdog()
-          GaanMediaBus.service?.schedulePlaybackLeaseExpiry(playbackLeaseDeadlineElapsed, epoch)
-        }
-      }
-
-      AsyncFunction("clearPlaybackLease") {
-        runOnMainSync { clearPlaybackLeaseState(stopAudio = true, emitExpiry = false) }
-      }
+    AsyncFunction("clearPlaybackLease") {
+      runOnMainSync { clearPlaybackLeaseState(stopAudio = true, emitExpiry = false) }
     }
 
     AsyncFunction("seek") { deck: String, sec: Double ->

@@ -135,29 +135,6 @@ class GaanPlaybackService : Service() {
       return
     }
 
-    fun schedulePlaybackLeaseExpiry(deadlineElapsed: Long, ownerEpoch: Long) {
-      mainHandler.post {
-        leaseExpiryRunnable?.let(mainHandler::removeCallbacks)
-        val expired = Runnable {
-          if (GaanMediaBus.playbackLeaseDeadlineElapsed == deadlineElapsed &&
-            GaanMediaBus.playbackLeaseEpoch == ownerEpoch && deadlineElapsed <= SystemClock.elapsedRealtime()) {
-            GaanMediaBus.onPlaybackLeaseExpired?.invoke(ownerEpoch)
-          } else if (GaanMediaBus.playbackLeaseDeadlineElapsed == deadlineElapsed &&
-            GaanMediaBus.playbackLeaseEpoch == ownerEpoch) {
-            schedulePlaybackLeaseExpiry(deadlineElapsed, ownerEpoch)
-          }
-        }
-        leaseExpiryRunnable = expired
-        mainHandler.postDelayed(expired, (deadlineElapsed - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
-      }
-    }
-
-    fun clearPlaybackLeaseExpiry() {
-      mainHandler.post {
-        leaseExpiryRunnable?.let(mainHandler::removeCallbacks)
-        leaseExpiryRunnable = null
-      }
-    }
     val uri = GaanMediaBus.artworkUri
     if (uri != lastArtworkUri) {
       lastArtworkUri = uri
@@ -173,6 +150,30 @@ class GaanPlaybackService : Service() {
       }
     }
     postSessionAndNotification()
+  }
+
+  fun schedulePlaybackLeaseExpiry(deadlineElapsed: Long, ownerEpoch: Long) {
+      mainHandler.post {
+        leaseExpiryRunnable?.let(mainHandler::removeCallbacks)
+        val expired = Runnable {
+          if (GaanMediaBus.playbackLeaseDeadlineElapsed == deadlineElapsed &&
+            GaanMediaBus.playbackLeaseEpoch == ownerEpoch && deadlineElapsed <= SystemClock.elapsedRealtime()) {
+            GaanMediaBus.onPlaybackLeaseExpired?.invoke(ownerEpoch)
+          } else if (GaanMediaBus.playbackLeaseDeadlineElapsed == deadlineElapsed &&
+            GaanMediaBus.playbackLeaseEpoch == ownerEpoch) {
+            schedulePlaybackLeaseExpiry(deadlineElapsed, ownerEpoch)
+          }
+        }
+        leaseExpiryRunnable = expired
+        mainHandler.postDelayed(expired, (deadlineElapsed - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+      }
+  }
+
+  fun clearPlaybackLeaseExpiry() {
+      mainHandler.post {
+        leaseExpiryRunnable?.let(mainHandler::removeCallbacks)
+        leaseExpiryRunnable = null
+      }
   }
 
   private fun postSessionAndNotification() {

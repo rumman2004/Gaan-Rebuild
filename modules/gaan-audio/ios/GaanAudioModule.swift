@@ -140,21 +140,21 @@ public class GaanAudioModule: Module {
           continuation.resume()
         }
       }
+    }
 
-      AsyncFunction("setPlaybackLeaseRequired") { (required: Bool) in
-        self.leaseQueue.sync {
-          self.playbackLeaseRequired = required
-          if !required { self.clearLeaseLocked() }
-        }
+    AsyncFunction("setPlaybackLeaseRequired") { (required: Bool) in
+      self.leaseQueue.sync {
+        self.playbackLeaseRequired = required
+        if !required { self.clearLeaseLocked() }
       }
+    }
 
-      AsyncFunction("setPlaybackLease") { (accountId: String, instanceId: String, ownerEpoch: Double, durationMs: Double) throws in
-        try self.setPlaybackLease(accountId: accountId, instanceId: instanceId, ownerEpoch: ownerEpoch, durationMs: durationMs)
-      }
+    AsyncFunction("setPlaybackLease") { (accountId: String, instanceId: String, ownerEpoch: Double, durationMs: Double) throws in
+      try self.setPlaybackLease(accountId: accountId, instanceId: instanceId, ownerEpoch: ownerEpoch, durationMs: durationMs)
+    }
 
-      AsyncFunction("clearPlaybackLease") {
-        self.clearPlaybackLease(stopAudio: true, emitExpiry: false)
-      }
+    AsyncFunction("clearPlaybackLease") {
+      self.clearPlaybackLease(stopAudio: true, emitExpiry: false)
     }
 
     AsyncFunction("seek") { (deck: String, sec: Double) in
