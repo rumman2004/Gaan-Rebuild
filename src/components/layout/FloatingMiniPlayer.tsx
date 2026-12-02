@@ -17,8 +17,16 @@ import Animated, {
 } from "react-native-reanimated";
 import { Heart, Pause, Play, Plus, SkipForward } from "lucide-react-native";
 import { useFloatingInsets } from "../../hooks/useFloatingInsets";
+import { useDisplayedPlaybackPosition } from "../../services/playbackSync/remoteProgress";
 import { useLibrary } from "../../store/library";
+import {
+  isPlaybackDisconnected,
+  playbackStatusSummary,
+  remoteDeviceLabel,
+  usePlayback,
+} from "../../store/playback";
 import { shownTrack, usePlayer } from "../../store/player";
+import { useSession } from "../../store/session";
 import { useSettings } from "../../store/settings";
 import { useUI } from "../../store/ui";
 import { MOTION, RADII, SHADOWS, TOUCH_TARGET_MIN, rgbStr, useDynamicTheme, useTheme } from "../../theme";
@@ -32,11 +40,15 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
   const track = usePlayer(shownTrack);
   const playing = usePlayer((s) => s.playing);
   const buffering = usePlayer((s) => s.buffering);
-  const position = usePlayer((s) => s.position);
+  const position = useDisplayedPlaybackPosition();
   const duration = usePlayer((s) => s.duration);
   const toggle = usePlayer((s) => s.toggle);
   const next = usePlayer((s) => s.next);
   const prev = usePlayer((s) => s.prev);
+  const accountMode = useSession((s) => s.mode === "account");
+  const remoteLabel = usePlayback(remoteDeviceLabel);
+  const disconnected = usePlayback((s) => isPlaybackDisconnected(s, accountMode));
+  const statusSummary = usePlayback(playbackStatusSummary);
 
   const liked = useLibrary((s) => (track ? s.liked.some((t) => t.id === track.id) : false));
   const toggleLike = useLibrary((s) => s.toggleLike);
@@ -74,11 +86,13 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
   };
 
   const skipNext = () => {
+    if (disconnected) return;
     void Haptics.selectionAsync();
     next(true);
   };
 
   const skipPrev = () => {
+    if (disconnected) return;
     void Haptics.selectionAsync();
     prev();
   };
@@ -135,13 +149,17 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
         <Pressable
           onPress={expandPlayer}
           accessibilityRole="button"
-          accessibilityLabel={`Now playing ${track.title} by ${track.artist}. Tap or swipe up to expand.`}
+          accessibilityLabel={
+            remoteLabel
+              ? `Now playing ${track.title} by ${track.artist} on ${remoteLabel}. Tap or swipe up to expand.`
+              : `Now playing ${track.title} by ${track.artist}. Tap or swipe up to expand.`
+          }
           style={[
             styles.pill,
             {
               height: miniPlayerHeight,
               backgroundColor: useNativeBlur ? "transparent" : fallbackBg,
-              borderColor: dyn.enabled ? dyn.glowBorder : theme.hairlineStrongColor,
+              borderColor: remoteLabel ? theme.successGreen : dyn.enabled ? dyn.glowBorder : theme.hairlineStrongColor,
             },
           ]}
         >
@@ -157,9 +175,19 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
 
           <View style={styles.meta}>
             <FitText text={shortTitle(track.title)} style={[styles.title, { color: theme.inkHi }]} />
-            <Text style={[styles.artist, { color: theme.inkDim }]} numberOfLines={1}>
-              {track.artist}
-            </Text>
+            {disconnected && statusSummary ? (
+              <Text style={[styles.artist, { color: theme.warningAmber }]} numberOfLines={1}>
+                {statusSummary}
+              </Text>
+            ) : remoteLabel ? (
+              <Text style={[styles.artist, { color: theme.successGreen, fontWeight: "600" }]} numberOfLines={1}>
+                Playing on {remoteLabel}
+              </Text>
+            ) : (
+              <Text style={[styles.artist, { color: theme.inkDim }]} numberOfLines={1}>
+                {track.artist}
+              </Text>
+            )}
           </View>
 
           <Pressable
@@ -186,6 +214,7 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
           </Pressable>
 
           <Pressable
+            disabled={disconnected}
             onPress={(e) => {
               e?.stopPropagation?.();
               void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -194,7 +223,8 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
             hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel={playing ? "Pause" : "Play"}
-            style={styles.actionBtn}
+            accessibilityState={{ disabled: disconnected }}
+            style={[styles.actionBtn, disconnected ? { opacity: 0.45 } : null]}
           >
             {buffering ? (
               <ActivityIndicator size="small" color={theme.inkHi} />
@@ -206,6 +236,7 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
           </Pressable>
 
           <Pressable
+            disabled={disconnected}
             onPress={(e) => {
               e?.stopPropagation?.();
               skipNext();
@@ -213,7 +244,8 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
             hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel="Next track"
-            style={styles.actionBtn}
+            accessibilityState={{ disabled: disconnected }}
+            style={[styles.actionBtn, disconnected ? { opacity: 0.45 } : null]}
           >
             <SkipForward size={18} color={theme.inkHi} fill={theme.inkHi} />
           </Pressable>

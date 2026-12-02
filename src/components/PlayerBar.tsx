@@ -26,8 +26,15 @@ import {
 import { openCreateMenu } from "./CreateMenuButton";
 import { FloatingMiniPlayer } from "./layout/FloatingMiniPlayer";
 import { useLibrary } from "../store/library";
+import {
+  isPlaybackDisconnected,
+  playbackStatusSummary,
+  remoteDeviceLabel,
+  usePlayback,
+} from "../store/playback";
 import { shownTrack, usePlayer } from "../store/player";
 import { useRoom } from "../store/room";
+import { useSession } from "../store/session";
 import { useSettings } from "../store/settings";
 import { useUI } from "../store/ui";
 import { TOUCH_TARGET_MIN, useTheme } from "../theme";
@@ -57,6 +64,10 @@ export function PlayerBar({ bottomOffset }: { bottomOffset?: number }) {
   const liked = useLibrary((s) => (track ? s.liked.some((t) => t.id === track.id) : false));
   const toggleLike = useLibrary((s) => s.toggleLike);
   const hideVolumeBar = useSettings((s) => s.hideVolumeBar);
+  const accountMode = useSession((s) => s.mode === "account");
+  const remoteLabel = usePlayback(remoteDeviceLabel);
+  const disconnected = usePlayback((s) => isPlaybackDisconnected(s, accountMode));
+  const statusSummary = usePlayback(playbackStatusSummary);
 
   const lyricsOpen = useUI((s) => s.lyricsOpen);
   const rightPanel = useUI((s) => s.rightPanel);
@@ -80,9 +91,19 @@ export function PlayerBar({ bottomOffset }: { bottomOffset?: number }) {
           <Artwork src={track?.thumb} size={52} radius={8} iconSize={20} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <FitText text={track ? shortTitle(track.title) : "Nothing playing"} style={[styles.miniTitle, { color: theme.inkHi }]} />
-            <Text style={[styles.miniArtist, { color: theme.inkDim }]} numberOfLines={1}>
-              {track ? track.artist : "Search for something to play"}
-            </Text>
+            {disconnected && statusSummary ? (
+              <Text style={[styles.miniArtist, { color: theme.warningAmber }]} numberOfLines={1}>
+                {statusSummary}
+              </Text>
+            ) : remoteLabel ? (
+              <Text style={[styles.miniArtist, { color: theme.successGreen, fontWeight: "600" }]} numberOfLines={1}>
+                Playing on {remoteLabel}
+              </Text>
+            ) : (
+              <Text style={[styles.miniArtist, { color: theme.inkDim }]} numberOfLines={1}>
+                {track ? track.artist : "Search for something to play"}
+              </Text>
+            )}
           </View>
         </Pressable>
         {track && (
@@ -100,14 +121,15 @@ export function PlayerBar({ bottomOffset }: { bottomOffset?: number }) {
 
       {/* Center: Transport + SeekBar */}
       <View style={styles.tabCenter}>
-        <View style={styles.tabTransport}>
-          <Pressable onPress={toggleShuffle} style={styles.tabIconBtn} accessibilityLabel="Shuffle">
+        <View style={[styles.tabTransport, disconnected ? { opacity: 0.45 } : null]}>
+          <Pressable disabled={disconnected} onPress={toggleShuffle} style={styles.tabIconBtn} accessibilityLabel="Shuffle">
             <ShuffleIcon on={shuffle} size={17} color={shuffle ? theme.accent : theme.inkDim} />
           </Pressable>
-          <Pressable onPress={() => prev()} style={styles.tabIconBtn} accessibilityLabel="Previous">
+          <Pressable disabled={disconnected} onPress={() => prev()} style={styles.tabIconBtn} accessibilityLabel="Previous">
             <SkipBack size={18} color={theme.inkHi} fill={theme.inkHi} />
           </Pressable>
           <Pressable
+            disabled={disconnected}
             onPress={toggle}
             accessibilityLabel={playing ? "Pause" : "Play"}
             style={[styles.playDisc, { backgroundColor: theme.primary }]}
@@ -120,14 +142,14 @@ export function PlayerBar({ bottomOffset }: { bottomOffset?: number }) {
               <Play size={18} color={theme.onPrimary} fill={theme.onPrimary} style={{ marginLeft: 2 }} />
             )}
           </Pressable>
-          <Pressable onPress={() => next(true)} style={styles.tabIconBtn} accessibilityLabel="Next">
+          <Pressable disabled={disconnected} onPress={() => next(true)} style={styles.tabIconBtn} accessibilityLabel="Next">
             <SkipForward size={18} color={theme.inkHi} fill={theme.inkHi} />
           </Pressable>
-          <Pressable onPress={cycleRepeat} style={styles.tabIconBtn} accessibilityLabel="Repeat">
+          <Pressable disabled={disconnected} onPress={cycleRepeat} style={styles.tabIconBtn} accessibilityLabel="Repeat">
             <RepeatIcon mode={repeat} size={17} color={repeat !== "off" ? theme.accent : theme.inkDim} />
           </Pressable>
         </View>
-        <SeekBar />
+        <SeekBar disabled={disconnected} />
       </View>
 
       {/* Right: Aux Controls */}
@@ -161,9 +183,9 @@ export function PlayerBar({ bottomOffset }: { bottomOffset?: number }) {
         >
           <Speaker size={17} color={theme.inkDim} />
         </Pressable>
-        {!hideVolumeBar && (
+        {(!hideVolumeBar || !!remoteLabel) && (
           <View style={{ width: 120 }}>
-            <VolumeRow />
+            <VolumeRow disabled={disconnected} />
           </View>
         )}
         <Pressable

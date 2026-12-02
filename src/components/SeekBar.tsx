@@ -8,22 +8,30 @@ import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import * as Haptics from "expo-haptics";
 import { Volume1, Volume2, VolumeX } from "lucide-react-native";
+import { useDisplayedPlaybackPosition } from "../services/playbackSync/remoteProgress";
+import { isPlaybackDisconnected, usePlayback } from "../store/playback";
 import { usePlayer } from "../store/player";
+import { useSession } from "../store/session";
 import { TOUCH_TARGET_MIN, useTheme } from "../theme";
 import { fmtTime } from "../utils/format";
 
 export function SeekBar({
   large = false,
   lightOnDark = false,
+  disabled = false,
 }: {
   large?: boolean;
   lightOnDark?: boolean;
+  disabled?: boolean;
 }) {
   const theme = useTheme();
-  const position = usePlayer((s) => s.position);
+  const position = useDisplayedPlaybackPosition();
   const duration = usePlayer((s) => s.duration);
   const buffered = usePlayer((s) => s.buffered);
   const seek = usePlayer((s) => s.seek);
+  const accountMode = useSession((s) => s.mode === "account");
+  const disconnected = usePlayback((s) => isPlaybackDisconnected(s, accountMode));
+  const controlsDisabled = disabled || disconnected;
 
   const [dragValue, setDragValue] = useState<number | null>(null);
   const [showRemaining, setShowRemaining] = useState(false);
@@ -43,7 +51,7 @@ export function SeekBar({
 
   const pan = Gesture.Pan()
     .runOnJS(true)
-    .enabled(known)
+    .enabled(known && !controlsDisabled)
     .activeOffsetX([-3, 3])
     .onBegin((e) => {
       void Haptics.selectionAsync().catch(() => undefined);
@@ -66,7 +74,7 @@ export function SeekBar({
 
   const tap = Gesture.Tap()
     .runOnJS(true)
-    .enabled(known)
+    .enabled(known && !controlsDisabled)
     .onEnd((e) => {
       void Haptics.selectionAsync().catch(() => undefined);
       seek(Math.min(valueAt(e.x), max));
@@ -126,27 +134,39 @@ export function SeekBar({
   );
 }
 
-export function VolumeRow({ lightOnDark = false }: { lightOnDark?: boolean }) {
+export function VolumeRow({
+  lightOnDark = false,
+  disabled = false,
+}: {
+  lightOnDark?: boolean;
+  disabled?: boolean;
+}) {
   const theme = useTheme();
   const volume = usePlayer((s) => s.volume);
   const muted = usePlayer((s) => s.muted);
   const setVolume = usePlayer((s) => s.setVolume);
   const toggleMute = usePlayer((s) => s.toggleMute);
+  const accountMode = useSession((s) => s.mode === "account");
+  const disconnected = usePlayback((s) => isPlaybackDisconnected(s, accountMode));
+  const controlsDisabled = disabled || disconnected;
   const widthRef = useRef(1);
   const pct = muted ? 0 : volume;
 
   const updateAt = (x: number) => {
+    if (controlsDisabled) return;
     const ratio = Math.min(1, Math.max(0, x / Math.max(1, widthRef.current)));
     setVolume(ratio);
   };
 
   const pan = Gesture.Pan()
     .runOnJS(true)
+    .enabled(!controlsDisabled)
     .onBegin((e) => updateAt(e.x))
     .onUpdate((e) => updateAt(e.x));
 
   const tap = Gesture.Tap()
     .runOnJS(true)
+    .enabled(!controlsDisabled)
     .onEnd((e) => updateAt(e.x));
 
   const iconColor = lightOnDark ? "rgba(255,255,255,0.72)" : theme.inkDim;
@@ -154,12 +174,14 @@ export function VolumeRow({ lightOnDark = false }: { lightOnDark?: boolean }) {
   const railColor = lightOnDark ? "rgba(255,255,255,0.18)" : theme.inkGhost;
 
   return (
-    <View style={styles.volumeRow}>
+    <View style={[styles.volumeRow, controlsDisabled ? { opacity: 0.45 } : null]}>
       <Pressable
+        disabled={controlsDisabled}
         onPress={toggleMute}
         hitSlop={10}
         accessibilityRole="button"
         accessibilityLabel={muted ? "Unmute" : "Mute"}
+        accessibilityState={{ disabled: controlsDisabled }}
         style={styles.volIconBtn}
       >
         {muted || volume === 0 ? <VolumeX size={18} color={iconColor} /> : <Volume1 size={18} color={iconColor} />}
@@ -191,10 +213,12 @@ export function VolumeRow({ lightOnDark = false }: { lightOnDark?: boolean }) {
         </View>
       </GestureDetector>
       <Pressable
+        disabled={controlsDisabled}
         onPress={() => setVolume(1)}
         hitSlop={10}
         accessibilityRole="button"
         accessibilityLabel="Max volume"
+        accessibilityState={{ disabled: controlsDisabled }}
         style={styles.volIconBtn}
       >
         <Volume2 size={18} color={iconColor} />

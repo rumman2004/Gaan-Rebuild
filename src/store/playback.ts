@@ -44,3 +44,24 @@ export function remoteDeviceLabel(local: PlaybackLocalState): string | null {
 export function onlinePlaybackDeviceCount(local: PlaybackLocalState): number {
   return local.devices.filter((d) => d.online).length;
 }
+
+export function isPlaybackDisconnected(local: PlaybackLocalState, accountMode: boolean): boolean {
+  if (!accountMode) return false;
+  return local.phase === "reconnecting" || local.phase === "error";
+}
+
+export function playbackStatusSummary(local: PlaybackLocalState): string | null {
+  if (local.phase === "reconnecting") {
+    return "Offline — reconnecting playback sync…";
+  }
+  if (local.phase === "error") {
+    if (local.error === "PLAYBACK_DEVICE_REVOKED") return "This phone was removed from playback devices";
+    if (local.error === "PLAYBACK_INSTANCE_REPLACED") return "Session replaced by another instance";
+    if (local.error === "PLAYBACK_SESSION_EXPIRED" || local.error === "PLAYBACK_AUTH_REQUIRED") {
+      return "Session expired — sign in again to sync";
+    }
+    return "Playback sync unavailable";
+  }
+  return null;
+}
+

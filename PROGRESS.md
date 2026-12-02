@@ -32,6 +32,8 @@ Live verification against Supabase (`LIVE_TEST_RUNBOOK.md`) has **NOT RUN** yet 
   - Added `silenceAudio()`, `syncPlaybackAudio()`, `getMeasuredPositionSec()`, and `playbackAudioAllowed()` guards across [audio.ts](src/services/audio.ts) and [autoplay.ts](src/services/autoplay.ts) so revoked/remote states immediately stop native ExoPlayer/AVPlayer playback, skip Radio AutoPlay, and restart silently without auto-playing.
   - Emitted OS `"pause"` remote action on Android audio focus loss / becoming noisy in [GaanAudioModule.kt](modules/gaan-audio/android/src/main/java/expo/modules/gaanaudio/GaanAudioModule.kt).
   - Implemented [controller.ts](src/services/playbackSync/controller.ts) (`wireTrack` stripping local paths and preserving `originDeviceId`, `snapshot`, `applyState`, `waitForAudio`, `installPlayerRouting`, 250ms `publish` debounce, coordinator lifecycle) and hooked it into [App.tsx](App.tsx).
-- [ ] **Phase 4 — Phone as Remote Control UI**
+- [x] **Phase 4 — Phone as Remote Control UI**
+  - Implemented interpolated server-clock timeline projection (`projectedRemotePositionSec`, `useDisplayedPlaybackPosition`) in [remoteProgress.ts](src/services/playbackSync/remoteProgress.ts) without invoking native audio.
+  - Updated [FloatingMiniPlayer.tsx](src/components/layout/FloatingMiniPlayer.tsx), [NowPlayingModal.tsx](src/components/NowPlayingModal.tsx), [PlayerBar.tsx](src/components/PlayerBar.tsx), and [SeekBar.tsx](src/components/SeekBar.tsx) to show `"Playing on <device name>"`, live remote seek progress, remote volume control, and disabled/retry UI when disconnected or revoked.
 - [ ] **Phase 5 — Quick Device Switch & Settings**
 - [ ] **Phase 6 — Offline Verification, Tests & Checklist**

@@ -33,9 +33,17 @@ import { useCanvas } from "../hooks/useCanvas";
 import { useIdle } from "../hooks/useIdle";
 import { trackMenuItems } from "../services/actions";
 import { useSpectrumBins } from "../services/audio";
+import { retryPlaybackConnection } from "../services/playbackSync/controller";
 import { useLibrary } from "../store/library";
 import { useLyricsOffset } from "../store/lyricsOffset";
+import {
+  isPlaybackDisconnected,
+  playbackStatusSummary,
+  remoteDeviceLabel,
+  usePlayback,
+} from "../store/playback";
 import { shownTrack, usePlayer } from "../store/player";
+import { useSession } from "../store/session";
 import { useSettings } from "../store/settings";
 import { useUI } from "../store/ui";
 import { RADII, TOUCH_TARGET_MIN } from "../theme";
@@ -127,6 +135,11 @@ export function NowPlayingModal() {
   const animatedCanvas = useSettings((s) => s.animatedCanvas);
   const hideVolumeBar = useSettings((s) => s.hideVolumeBar);
   const canvas = useCanvas(shown ?? null);
+  const accountMode = useSession((s) => s.mode === "account");
+  const remoteLabel = usePlayback(remoteDeviceLabel);
+  const disconnected = usePlayback((s) => isPlaybackDisconnected(s, accountMode));
+  const statusSummary = usePlayback(playbackStatusSummary);
+  const playbackErrorCode = usePlayback((s) => s.error);
 
   const menuOpen = useUI((s) => !!(s.contextMenu || s.dialog || s.playlistPickerTracks));
   const [mode, setMode] = useState<"art" | "lyrics" | "queue">("art");
@@ -338,16 +351,64 @@ export function NowPlayingModal() {
           {/* Controls Deck */}
           {track && (
             <View style={styles.controlsDeck}>
-              <SeekBar large lightOnDark />
+              {disconnected && statusSummary ? (
+                <View style={styles.remoteBannerRow}>
+                  <View style={[styles.remotePill, styles.remotePillWarn]}>
+                    <Text style={styles.remotePillWarnText} numberOfLines={1}>
+                      {statusSummary}
+                    </Text>
+                    {playbackErrorCode !== "PLAYBACK_DEVICE_REVOKED" && (
+                      <Pressable
+                        onPress={() => void retryPlaybackConnection().catch(() => undefined)}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Retry playback connection"
+                        style={styles.retryChip}
+                      >
+                        <Text style={styles.retryChipText}>Retry</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                </View>
+              ) : remoteLabel ? (
+                <View style={styles.remoteBannerRow}>
+                  <View style={styles.remotePill}>
+                    <Speaker size={13} color="#1ed760" />
+                    <Text style={styles.remotePillText} numberOfLines={1}>
+                      Playing on {remoteLabel}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
 
-              <View style={styles.transportRow}>
-                <Pressable onPress={toggleShuffle} style={styles.secBtn} accessibilityLabel="Shuffle">
+              <SeekBar large lightOnDark disabled={disconnected} />
+
+              <View style={[styles.transportRow, disconnected ? { opacity: 0.45 } : null]}>
+                <Pressable
+                  disabled={disconnected}
+                  onPress={toggleShuffle}
+                  style={styles.secBtn}
+                  accessibilityLabel="Shuffle"
+                  accessibilityState={{ disabled: disconnected }}
+                >
                   <ShuffleIcon on={shuffle} size={20} color={shuffle ? "#1ed760" : "rgba(255,255,255,0.72)"} />
                 </Pressable>
-                <Pressable onPress={() => prev()} style={styles.secBtn} accessibilityLabel="Previous track">
+                <Pressable
+                  disabled={disconnected}
+                  onPress={() => prev()}
+                  style={styles.secBtn}
+                  accessibilityLabel="Previous track"
+                  accessibilityState={{ disabled: disconnected }}
+                >
                   <SkipBack size={26} color="#ffffff" fill="#ffffff" />
                 </Pressable>
-                <Pressable onPress={toggle} style={styles.mainPlayBtn} accessibilityLabel={playing ? "Pause" : "Play"}>
+                <Pressable
+                  disabled={disconnected}
+                  onPress={toggle}
+                  style={styles.mainPlayBtn}
+                  accessibilityLabel={playing ? "Pause" : "Play"}
+                  accessibilityState={{ disabled: disconnected }}
+                >
                   {buffering ? (
                     <ActivityIndicator size="small" color="#000000" />
                   ) : playing ? (
@@ -356,10 +417,22 @@ export function NowPlayingModal() {
                     <Play size={26} color="#000000" fill="#000000" style={{ marginLeft: 3 }} />
                   )}
                 </Pressable>
-                <Pressable onPress={() => next(true)} style={styles.secBtn} accessibilityLabel="Next track">
+                <Pressable
+                  disabled={disconnected}
+                  onPress={() => next(true)}
+                  style={styles.secBtn}
+                  accessibilityLabel="Next track"
+                  accessibilityState={{ disabled: disconnected }}
+                >
                   <SkipForward size={26} color="#ffffff" fill="#ffffff" />
                 </Pressable>
-                <Pressable onPress={cycleRepeat} style={styles.secBtn} accessibilityLabel="Repeat mode">
+                <Pressable
+                  disabled={disconnected}
+                  onPress={cycleRepeat}
+                  style={styles.secBtn}
+                  accessibilityLabel="Repeat mode"
+                  accessibilityState={{ disabled: disconnected }}
+                >
                   <RepeatIcon mode={repeat} size={20} color={repeat !== "off" ? "#1ed760" : "rgba(255,255,255,0.72)"} />
                 </Pressable>
               </View>
@@ -377,9 +450,9 @@ export function NowPlayingModal() {
                 )}
               </View>
 
-              {!hideVolumeBar && (
+              {(!hideVolumeBar || !!remoteLabel) && (
                 <View style={{ marginTop: 4 }}>
-                  <VolumeRow lightOnDark />
+                  <VolumeRow lightOnDark disabled={disconnected} />
                 </View>
               )}
             </View>
@@ -532,6 +605,48 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: 14,
     gap: 8,
+  },
+  remoteBannerRow: {
+    alignItems: "center",
+    marginBottom: 2,
+  },
+  remotePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: RADII.pill,
+    backgroundColor: "rgba(30, 215, 96, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(30, 215, 96, 0.34)",
+  },
+  remotePillText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#1ed760",
+    maxWidth: 260,
+  },
+  remotePillWarn: {
+    backgroundColor: "rgba(255, 190, 92, 0.16)",
+    borderColor: "rgba(255, 190, 92, 0.42)",
+  },
+  remotePillWarnText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#ffcf7d",
+    maxWidth: 220,
+  },
+  retryChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: RADII.pill,
+    backgroundColor: "rgba(255,255,255,0.16)",
+  },
+  retryChipText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    color: "#ffffff",
   },
   transportRow: {
     flexDirection: "row",
