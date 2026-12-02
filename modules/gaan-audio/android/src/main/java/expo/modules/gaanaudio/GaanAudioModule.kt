@@ -369,6 +369,16 @@ class GaanAudioModule : Module() {
         }
       }
 
+      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (!playWhenReady && (
+            reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+            reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+          )
+        ) {
+          sendEvent("onRemoteAction", mapOf("action" to "pause"))
+        }
+      }
+
       override fun onPlayerError(error: PlaybackException) {
         sendEvent("onError", mapOf("deck" to deck, "message" to (error.message ?: "Playback error")))
       }

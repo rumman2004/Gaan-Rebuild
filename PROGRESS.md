@@ -21,8 +21,17 @@ Live verification against Supabase (`LIVE_TEST_RUNBOOK.md`) has **NOT RUN** yet 
   - Audited mobile auth (`src/services/auth.ts`, `src/store/session.ts`), storage (`src/services/storage.ts`), native audio (`src/services/audio.ts`, `src/services/audioBridge.ts`, `modules/gaan-audio`), player store (`src/store/player.ts`), UI chrome (`AppShell`, `FloatingMiniPlayer`, `NowPlayingModal`, `SeekBar`, `SettingsScreen`), and `modules/gaan-audio` background/interruption native code.
   - Documented findings and complete file/adapter architecture in [MOBILE_PLAN.md](MOBILE_PLAN.md).
 
-- [ ] **Phase 2 — Playback Sync Service & Transport**
-- [ ] **Phase 3 — Phone as Active Player & Native Audio Gating**
+- [x] **Phase 2 — Playback Sync Service & Transport**
+  - Implemented stable UUID device identity & editable printable name (`1-64` chars, independent of `gaan:profile`) in [identity.ts](src/services/playbackSync/identity.ts).
+  - Implemented `SupabasePlaybackTransport` (`playback_request` RPC, private Realtime Broadcast `topic` subscription, JWT `reauthenticate`, `type: "mobile"` normalization) in [transport.ts](src/services/playbackSync/transport.ts).
+  - Implemented `MobilePlaybackCoordinator` (`5s` foreground heartbeat, background suspend/disconnect unless actively holding lease & playing locally, exponential backoff `1s..30s`, `NetInfo` + `AppState` + `onPlaybackAuthChanged`, `TOKEN_REFRESHED` re-auth, `renameDevice`, `removeFromPlaybackDevices`) in [lifecycle.ts](src/services/playbackSync/lifecycle.ts).
+  - Verified with offline suites (`playbackIdentity`, `playbackSync`, `playbackLifecycle`, `playbackTransport`).
+
+- [x] **Phase 3 — Phone as Active Player & Native Audio Gating**
+  - Added [audioGate.ts](src/services/playbackSync/audioGate.ts) and [playback.ts](src/store/playback.ts) to fence local native audio and track active/remote device ownership.
+  - Added `silenceAudio()`, `syncPlaybackAudio()`, `getMeasuredPositionSec()`, and `playbackAudioAllowed()` guards across [audio.ts](src/services/audio.ts) and [autoplay.ts](src/services/autoplay.ts) so revoked/remote states immediately stop native ExoPlayer/AVPlayer playback, skip Radio AutoPlay, and restart silently without auto-playing.
+  - Emitted OS `"pause"` remote action on Android audio focus loss / becoming noisy in [GaanAudioModule.kt](modules/gaan-audio/android/src/main/java/expo/modules/gaanaudio/GaanAudioModule.kt).
+  - Implemented [controller.ts](src/services/playbackSync/controller.ts) (`wireTrack` stripping local paths and preserving `originDeviceId`, `snapshot`, `applyState`, `waitForAudio`, `installPlayerRouting`, 250ms `publish` debounce, coordinator lifecycle) and hooked it into [App.tsx](App.tsx).
 - [ ] **Phase 4 — Phone as Remote Control UI**
 - [ ] **Phase 5 — Quick Device Switch & Settings**
 - [ ] **Phase 6 — Offline Verification, Tests & Checklist**

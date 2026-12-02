@@ -54,6 +54,9 @@ import { listenForRooms, handleRoomInviteCode } from "./src/services/roomsContro
 import { watchSyncRestores } from "./src/services/syncRestore";
 import { engineBoot } from "./src/services/audio";
 import { initAutoplay } from "./src/services/autoplay";
+import { installPlayerRouting, startPlaybackCoordinator } from "./src/services/playbackSync/controller";
+import { setPlaybackAudioAllowed } from "./src/services/playbackSync/audioGate";
+import { sessionInfoSync } from "./src/services/auth";
 import {
   checkInitialAudioFileLaunch,
   handleIncomingFileUris,
@@ -151,8 +154,14 @@ function useBootstrap(onReady: () => void) {
         if (typeof unRooms     === "function") cleanups.push(unRooms);
         if (typeof unSync      === "function") cleanups.push(unSync);
 
-        // 4. Audio engine (async, non-blocking after setup)
+        // 4. Multi-device playback gate & routing + audio engine
+        if (sessionInfoSync().mode === "account") {
+          setPlaybackAudioAllowed(false);
+        }
+        installPlayerRouting();
         await engineBoot();
+        const unPlayback = startPlaybackCoordinator();
+        cleanups.push(unPlayback);
 
         // 5. Autoplay and local-library check
         initAutoplay();
