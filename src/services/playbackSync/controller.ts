@@ -26,7 +26,7 @@ import type {
 } from "./types";
 
 let coordinator: MobilePlaybackCoordinator | null = null;
-let stopSubscription: (() => void) | null = null;
+let stopSubscription: ((stopInstance?: boolean) => void) | null = null;
 let routingInstalled = false;
 let publishTimer: ReturnType<typeof setTimeout> | null = null;
 const receiptListeners = new Set<(receipt: PlaybackCommandReceipt) => void>();
@@ -426,8 +426,7 @@ export function startPlaybackCoordinator(
   setPlaybackResumeValidator(() => {
     const state = instance.getState();
     return sessionInfoSync().mode !== "account" ||
-      (state.phase === "connected" && state.hasLease && state.state?.activeDeviceId === state.deviceId &&
-        state.state.activeInstanceId === state.instanceId);
+      (state.phase === "connected" && instance.getService()?.canResumeAudio() === true);
   });
   setPlaybackIntentHandler((intent) => {
     void send(intent).catch(showError);
@@ -452,7 +451,7 @@ export function startPlaybackCoordinator(
     })
     .catch(() => undefined);
 
-  const cleanup = () => {
+  const cleanup = (stopInstance = true) => {
     if (publishTimer) {
       clearTimeout(publishTimer);
       publishTimer = null;
@@ -460,7 +459,7 @@ export function startPlaybackCoordinator(
     setPlaybackIntentHandler(null);
     offState();
     offReceipt();
-    offStart();
+    if (stopInstance) offStart();
     offLeaseExpired();
     setPlaybackResumeValidator(null);
     void clearNativePlaybackLease();
@@ -482,9 +481,11 @@ export async function stopPlaybackCoordinator(allowGuest = false): Promise<void>
   }
   setPlaybackIntentHandler(null);
   const active = coordinator;
+  const cleanup = stopSubscription;
   coordinator = null;
   stopSubscription = null;
   if (active) await active.stop();
+  cleanup?.(false);
   setPlaybackAudioAllowed(allowGuest);
   resetPlaybackStore();
 }
