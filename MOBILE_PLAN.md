@@ -1,148 +1,75 @@
-# Mobile multi-device playback plan
+# PROVISIONAL: built on an unverified contract
 
-**PROVISIONAL: built on an unverified contract.** Live Supabase deployment,
-Realtime authorization, Cron, and real-device acceptance have not been verified.
-This plan is not a release approval.
+# Mobile Account Playback Implementation Plan (`MOBILE_PLAN.md`)
 
-## Audit findings
+Audit completed against **Gaan Mobile** (`D:\Rumman Ahmed\Projects\depolyed\Gaan IOS`) and desktop reference contract **0c8a854** (`MOBILE_HANDOFF.md`, `MOBILE_PROMPT.md`, `DESIGN.md`, `supabase/migrations/0006-playback-devices.sql`, `0007-playback-cleanup.sql`). Live Supabase deployment, Realtime private channel authorization, pg_cron execution, and multi-device audio have not been verified yet (`LIVE_TEST_RUNBOOK.md`: NOT RUN).
 
-- App startup is in [App.tsx](./App.tsx): storage and Auth initialize before
-  `engineBoot`, then AutoPlay and the local-file launch handler run. The player
-  store persists the queue but deliberately does not persist `playing`; startup
-  loads its current track paused. Playback sync must start after Auth is restored
-  and before any account-mode audio can emit; remote hydration must not auto-play.
-- Auth lives in [src/services/auth.ts](./src/services/auth.ts), using one
-  `getSupabaseClient()` client, persisted Supabase access/refresh tokens through
-  [src/services/secure.ts](./src/services/secure.ts), and the existing password /
-  Google PKCE flows. `authenticatedUserId()` additionally checks the local
-  account profile. The existing profile's `deviceId` is an app-profile identity
-  and should not be reused for playback registration. Auth currently exposes
-  neither the live session ID nor a token-refresh listener to playback code.
-- [src/store/player.ts](./src/store/player.ts) persists queue/index/position and
-  queue modes, with direct actions for play, queue edits, skip, seek, volume,
-  shuffle and repeat. Calls also originate in screens, AutoPlay, Rooms, media
-  buttons and native remote actions; a UI-only adapter would be bypassable.
-- [src/services/audio.ts](./src/services/audio.ts) owns two-deck playback,
-  stream resolution, retry, crossfade, silence trimming, progress, listening
-  history and media actions. It subscribes to the player store and calls native
-  play/load from many async paths. An account-owner gate must therefore be
-  enforced in the native module for both decks and paired with JS generation
-  checks; hydration needs a no-intent guard to avoid feedback loops.
-- [src/services/audioBridge.ts](./src/services/audioBridge.ts) wraps
-  `modules/gaan-audio`. The Android ExoPlayer decks are controlled by the Expo
-  module while `GaanPlaybackService` publishes the media notification; the
-  service does not own the deck/coordinator lifecycle. iOS exposes AVPlayer,
-  Now Playing, remote commands and interruption/route events. Neither platform
-  currently has account/epoch/lease fencing. iOS currently resolves several
-  async bridge calls before its queued main-thread operation completes; this is
-  insufficient evidence for an applied command receipt or a silence barrier.
-- The existing Rooms service has an independent Supabase private-channel/RPC
-  lifecycle and must not be repurposed as playback transport. Rooms updates also
-  mutate the same player store, so ownership-aware routing must explicitly
-  preserve its existing host/guest behavior.
-- Phone mini-player is [src/components/layout/FloatingMiniPlayer.tsx](./src/components/layout/FloatingMiniPlayer.tsx);
-  the tablet player bar is [src/components/PlayerBar.tsx](./src/components/PlayerBar.tsx);
-  full-screen controls are [src/components/NowPlayingModal.tsx](./src/components/NowPlayingModal.tsx).
-  The global overlays are mounted by App. A new device sheet belongs in this
-  shared shell, with one controller/source, safe-area-aware native modal layout,
-  and controls that do not change the phone's system volume when controlling a
-  remote owner.
-- [src/screens/SettingsScreen.tsx](./src/screens/SettingsScreen.tsx) has an
-  Account pane suitable for playback-device name, connection state and the
-  explicitly playback-only removal action. It must not call that action “Log
-  out” or imply that it revokes Supabase Auth.
-- Existing Supabase calls are in Auth/Rooms/sync services; the portable handoff
-  supplies the RPC contract, runtime validators, service, ConnectDevices
-  controller and hook. The handoff assets were copied into this project and all
-  seven source files match the desktop bundle byte-for-byte. The bundle
-  typechecks under the mobile TypeScript configuration. Its desktop `type` value
-  must be normalized only at the mobile transport boundary.
+---
 
-## Planned files and boundaries
+## 1. Existing Mobile Systems Audited
 
-### Add
+- **Auth & Sessions (`src/services/auth.ts`, `src/store/session.ts`, `src/services/secure.ts`)**:
+  - Single Supabase JS v2 client (`getSupabaseClient()`) with `autoRefreshToken: true`, Keystore/Keychain session persistence (`supabase_session`), `onPlaybackAuthChanged` listener hook, and `authenticatedUserId()`.
+  - *Gap found*: `profile.deviceId` is erased on `signOut()` (`writeData("profile", null)`) and `resetAllAppData()`. Playback device UUID & custom device name must persist independently (Keystore/Keychain + non-profile installation store) so restarts and re-logins preserve the installation identity cleanly without touching logout behavior.
+  - *Gap found*: `getSupabaseClient()` emits `TOKEN_REFRESHED`, `SIGNED_OUT`, `SIGNED_IN`, and `USER_UPDATED`, but no Supabase Realtime auth-sync helper exists yet for long-lived private `playback:<userId>:<transportEpoch>` subscriptions (`supabase.realtime.setAuth(accessToken)`).
+- **Audio Engine & Native Bridge (`src/services/audio.ts`, `src/services/audioBridge.ts`, `modules/gaan-audio/`)**:
+  - Dual-deck native playback (`A` / `B`) via ExoPlayer (Android, `GaanAudioModule.kt` + `GaanPlaybackService.kt` foreground service + `MediaSessionCompat`) and `AVPlayer` + `MTAudioProcessingTap` (iOS, `GaanAudioModule.swift` + `MPNowPlayingInfoCenter` + `MPRemoteCommandCenter` + `AVAudioSession` interruption/route observers).
+  - *Gap found*: No ownership lease gate (`src/services/playbackSync/audioGate.ts`) currently restricts `loadTrack`, `playNativeDeck`, standby crossfade deck loads, retries, `armSilenceTail`, OS resume, or `useAutoplay`.
+  - *Gap found*: Ordinary pause in `audio.ts` (`startPpRamp(0)` / 150ms fade) would leak brief audio when another device claims ownership. Need an immediate `silenceAudio()` path calling `stopNativeDeck("A")` & `stopNativeDeck("B")`, aborting fades/timers/retries via incremented `loadSeq` & `transitionToken`, and clearing/updating OS Now Playing appropriately.
+  - *Gap found (Android)*: `GaanAudioModule.kt` enables `setAudioAttributes(attrs, true)` and `setHandleAudioBecomingNoisy(true)`, but `Player.Listener` does not forward OS-initiated focus loss or noisy-disconnect pauses (`onPlayWhenReadyChanged` reasons `AUDIO_FOCUS_LOSS`, `AUDIO_BECOMING_NOISY`) to `onRemoteAction` for state sync back to remote devices. Adding this ensures Android and iOS report interruptions identically.
+- **Player Store & UI Chrome (`src/store/player.ts`, `src/components/PlayerBar.tsx`, `src/components/layout/FloatingMiniPlayer.tsx`, `src/components/NowPlayingModal.tsx`, `src/components/SeekBar.tsx`, `src/screens/SettingsScreen.tsx`)**:
+  - Phone chrome renders `FloatingMiniPlayer` above `FloatingTabBar` (`AppShell.tsx`); full screen renders `NowPlayingModal.tsx` with `SeekBar` & `VolumeRow`; tablet renders 3-column `PlayerBar.tsx` + `RightRailPanel`.
+  - `SeekBar` reads `position` directly from `usePlayer`; in remote mode, progress must project smoothly from authoritative `(positionMs, anchorMs, playing, playbackRate, serverClockOffset)` without triggering local audio decks or seek jumps when idle.
+  - `usePlayer` actions must route through `playbackSync/intent.ts` (`installPlayerRouting()`) when signed in & connected, switching cleanly back to local/guest mode when signed out or explicitly choosing offline/guest local playback.
+- **Rooms (`src/services/rooms.ts`, `src/store/room.ts`)**:
+  - Must remain intact and isolated; account handover must never invoke `room_leave` on behalf of the new active player, and active Room sessions isolate local playback routing cleanly (`inRoom()` check).
 
-- `src/services/playbackSync/`: the seven verbatim portable files plus a mobile
-  Supabase RPC/private-Realtime adapter, stable installation identity, lifecycle
-  coordinator, state store and audio adapter. Keep platform APIs out of the
-  portable files; use authenticated `playback_request` only and never a service
-  role key.
-- `src/components/ConnectDeviceSheet.tsx`: accessible device list/sheet and
-  connecting/error/empty states; source/controller remain in the service layer.
-- `__tests__/playbackSync.test.ts`, transport/lifecycle/native-gate tests and
-  device-picker/remote-mode component tests using simulated RPC/Realtime only.
-- `MOBILE_TEST_CHECKLIST.md`: offline status plus a live pass/fail table whose
-  real-device rows remain NOT RUN until credentials and explicit authorization
-  exist.
+---
 
-### Change
+## 2. Files to Add and Change
 
-- `src/types/index.ts`: add the handoff's `originDeviceId` Track field without
-  changing local paths or unrelated Track consumers; wire serialization uses a
-  whitelist and never sends a path or resolved stream URL.
-- `src/services/auth.ts` and `src/services/secure.ts`: expose safe Auth state /
-  refresh notifications from the existing client and coordinate teardown before
-  sign-out, without introducing a second client or changing sign-in flows.
-- `src/services/storage.ts`: keep the playback UUID and editable device name in
-  a dedicated installation record that survives profile logout; use the
-  installed secure UUID implementation and create one process instance UUID.
-- `App.tsx`: start/stop the coordinator from restored authenticated account
-  state; observe AppState and account transitions. Foreground re-entry performs
-  re-register/subscribe/resync. Startup and restart are silent; guest/local
-  behavior remains unchanged.
-- `src/store/player.ts`, `src/services/audio.ts`, and
-  `src/services/audioBridge.ts`: create a shared intent/hydration boundary,
-  serialize snapshots/commands, fence stale asynchronous work, route native
-  media controls through that boundary, and reconcile actual engine completion.
-  Remote hydration remains metadata-only and emits no local history/room events.
-- `modules/gaan-audio/index.ts`, Android Kotlin module/service and iOS Swift
-  module: add an atomic account/instance/epoch lease gate for both decks, a
-  conservative monotonic native cutoff and a completion-aware silence barrier;
-  keep existing focus, route, notification and lock-screen integration.
-- `src/components/PlayerBar.tsx`, `src/components/layout/FloatingMiniPlayer.tsx`,
-  `src/components/NowPlayingModal.tsx`, and `App.tsx`: add shared device controls,
-  remote metadata/progress/control presentation, and the device sheet with
-  accessible touch targets, safe-area handling and haptics.
-- `src/screens/SettingsScreen.tsx`: add rename, connection status and playback
-  registration removal with explicit playback-only semantics.
-- `README.md` and `PROGRESS.md`: retain the provisional banner until live
-  verification passes; record phase evidence and blockers.
+### New Files
+- `src/services/playbackSync/types.ts` — Portable contract types from `mobile-handoff/`
+- `src/services/playbackSync/math.ts` — Epoch/seq comparison & position projection from `mobile-handoff/`
+- `src/services/playbackSync/validation.ts` — Strict RPC response, state, queue page & receipt validators from `mobile-handoff/`
+- `src/services/playbackSync/intent.ts` — Intent router & internal-update guard from `mobile-handoff/`
+- `src/services/playbackSync/service.ts` — Authoritative lease/ack/sync coordinator from `mobile-handoff/`
+- `src/services/playbackSync/connectDevices.ts` — Pure Connect device list & transfer state machine from `mobile-handoff/`
+- `src/services/playbackSync/useConnectDevices.ts` — React Native hook wrapper from `mobile-handoff/`
+- `src/services/playbackSync/deviceIdentity.ts` — Persistent installation UUID (SecureStore + fallback), new process `instanceId`, editable device name (default OS device model), platform/app version helpers, and `crypto.randomUUID` fallback via `expo-crypto`
+- `src/services/playbackSync/transport.ts` — Mobile Supabase RPC (`playback_request`), private Realtime (`playback:<userId>:<transportEpoch>`) with `setAuth()`, exponential backoff with jitter (`1..30s`), `type: "mobile"` normalization on `register`, 5s foreground heartbeat, and `AppState` foreground/background suspend & resync
+- `src/services/playbackSync/audioGate.ts` — Native audio lease flag & abort gate
+- `src/services/playbackSync/remoteProgress.ts` — Projected server timeline & drift-corrected timer for remote mode (`Playing on <device>`)
+- `src/services/playbackSync/controller.ts` — Mobile runtime wiring `PlaybackSyncService`, `PlaybackAudioAdapter`, `usePlayer` routing (`installPlayerRouting`), `App.tsx` lifecycle (`startPlaybackSync`/`stopPlaybackSync`), `ConnectDevicesController` singleton + rename/remove/remove-others helpers
+- `src/store/playback.ts` — Reactive Zustand store mirroring `PlaybackLocalState` + device identity/name state + computed `useRemoteDeviceLabel()`
+- `src/components/ConnectDeviceButton.tsx` — Shared `"Connect to a device"` trigger button (full & compact variants, accent when playing remotely, online badge dot when >1 devices online)
+- `src/components/DevicePickerModal.tsx` — Gesture-friendly bottom sheet ("This phone" first, live online devices, offline/stale >=20s unselectable, equalizer active state, Connecting/Applied/Timeout/Retry states, empty state, >=44pt touch targets, haptics, safe areas)
+- `__tests__/playbackSync.test.ts` & `__tests__/playbackConnectUI.test.tsx` — Comprehensive offline tests (core state machine, conflict resolution, simulated transport, command execution/receipts, reconnect & foreground resync, offline-owner exclusion, remote mode UI, DevicePicker flow)
+- `MOBILE_TEST_CHECKLIST.md` — Real-device & live multi-device pass/fail verification matrix
 
-## Integration sequence
+### Modified Files
+- `src/types/index.ts` — Merge optional `originDeviceId?: string` into `Track`
+- `src/services/auth.ts` — Expose `refreshSupabaseSession()`, `getCurrentAccessToken()`, `ensureValidSession()` helpers alongside `onPlaybackAuthChanged`
+- `src/services/audio.ts` & `src/services/autoplay.ts` — Enforce `playbackAudioAllowed()` lease gate across `loadTrack`, standby blend arming, `onTrackEnded`, `handleFailure` retries, OS remote actions, immediate `silenceAudio()`, and pause `autoplay` when remote
+- `modules/gaan-audio/android/src/main/java/expo/modules/gaanaudio/GaanAudioModule.kt` — Emit `onRemoteAction("pause")` when ExoPlayer pauses from audio focus loss or `AUDIO_BECOMING_NOISY`
+- `App.tsx` — Bootstrap `installPlayerRouting()` and reactive `startPlaybackSync` / `stopPlaybackSync` keyed on live authenticated user session + token refresh / revocation, plus global `<DevicePickerModal />`
+- `src/store/ui.ts` — Add `devicePickerOpen`, `openDevicePicker()`, `closeDevicePicker()`
+- `src/components/NowPlayingModal.tsx`, `src/components/layout/FloatingMiniPlayer.tsx`, `src/components/PlayerBar.tsx`, `src/components/SeekBar.tsx` — Remote playback indicator (`"Playing on <device>"`), live interpolated progress, and `"Connect to a device"` icon triggers
+- `src/screens/SettingsScreen.tsx` — Device Name editor, Playback Sync connection status indicator, `"Remove other playback devices"`, and `"Remove from playback devices"` action (explicitly distinguishing playback revocation from Supabase Auth sign-out)
+- `PROGRESS.md` & `README.md` — Maintain PROVISIONAL banners and per-phase verification evidence
 
-1. Preserve the current auth client and use its signed-in user JWT for the exact
-   RPC envelope. Register one persisted installation UUID, new instance UUID,
-   mobile type/platform and app version. Subscribe to the server-returned private
-   topic, then fetch authoritative state/queue; reconnect and foreground recovery
-   repeat registration and reconciliation without replay or auto-claim.
-2. A lifecycle adapter owns the 5-second foreground heartbeat, token refresh and
-   channel re-authentication, jittered reconnect, AppState/network wake and
-   account-generation cancellation. Background timers are not promised: the
-   native owner gate cuts off audio conservatively before lease expiry. OS-killed
-   state expires server-side and relaunch is paused.
-3. Transfer/state/commands reconcile by `ownerEpoch` and `seq`; queue pages are
-   revision-checked. Only the current native owner with a valid lease may execute
-   audio. The existing audio service owns source resolution/DSP/crossfade; native
-   completion and both-deck silence must be real before acknowledgements.
-4. Route user intents through one adapter. An internal apply guard prevents
-   server hydration from creating another command. All 18 desktop command types
-   share the existing SQL reducer and payload-free receipt. Room-originated
-   changes and guest/local playback remain separate and covered by regressions.
-5. A shared ConnectDevicesController drives mini/full player and settings. It
-   filters offline/stale rows, waits for the matching terminal transfer receipt,
-   and never optimistically overrides ownership. Remote controls use the active
-   device state, not native local volume/audio.
-6. Validate offline with simulated RPC/Realtime and the real service/controller,
-   focused Jest tests, typecheck/lint and Android build where available. iOS
-   compilation requires macOS/Xcode; do not claim it on Windows. Do not call the
-   live backend or set LIVE_VERIFICATION_STATUS to PASSED.
+---
 
-## Baseline and current boundary
+## 3. How `playbackSync` Plugs Into Mobile Player & Lifecycle
 
-- Mobile `npm run typecheck`: PASS before implementation.
-- Mobile `npm run lint`: 0 errors, 87 existing warnings.
-- Mobile `npm test -- --runInBand`: 10 suites, 48/48 tests passed.
-- Desktop preflight: clean at `0c8a85451b020938bf89f096c16e2e3ed9357da9`;
-  migrations 0006/0007 and exact RPC/channel/receipt grants match the handoff.
-- LIVE_VERIFICATION_STATUS is `NOT_RUN`; no live requests are authorized or
-  performed. Mobile implementation remains provisional.
+1. **Startup & Restart Safety**:
+   - `App.tsx` installs `installPlayerRouting()` once and watches auth/session transitions. On authenticated startup, `usePlayer` hydrates local persisted queue as **paused** (`playing: false`); `engineBoot()` loads metadata only if guest/local or waits for `playbackSync` hydration (`playing` never auto-starts unexpectedly if lease is absent).
+2. **Auth & Transport Lifecycle (`transport.ts`)**:
+   - Reads installation `deviceId` (persisted independently in `SecureStore` / un-wiped installation key) and generates a fresh `instanceId` UUID per process lifetime.
+   - Calls `playback_request(..., "register", ...)` normalizing `type: "mobile"`.
+   - Subscribes to `state.topic` (`playback:<userId>:<transportEpoch>`) via `supabase.channel(topic, { config: { private: true } })`, syncing latest JWT via `supabase.realtime.setAuth(token)` on subscribe and every `TOKEN_REFRESHED`.
+   - Foreground heartbeat runs every `5s` only while `AppState.currentState === "active"`. On background/inactive transition, stops heartbeat timer cleanly (relying on server 20s expiry unless active foreground/audio keeps lease, and **silences/releases or maintains audio lease strictly per `playbackAudioAllowed()`**). On returning to `active`, re-registers/resyncs `get`, rotates/rejoins topic if `transportEpoch` changed, and reconciles queue without replaying stale intents.
+   - Exponential backoff (`1s -> 30s`, +20% jitter) on HTTP/network/channel failures + network connectivity recovery trigger (`online` / `AppState`).
+3. **Active Phone vs Remote Phone (`controller.ts`)**:
+   - **Active (`hasLease && isLocal(state)`)**: `applyState(..., true, desired)` pushes queue/index/position/settings into `usePlayer` (`withPlaybackInternal`) and drives `modules/gaan-audio`. Commands only `ack("applied")` once `waitForAudio()` / local reducer confirms execution, and publish measured `positionMs` every ~250ms debounce + periodic progress sync.
+   - **Remote (`!isLocal(state)`)**: `silence()` immediately stops both native decks (`stopNativeDeck("A" | "B")`, `updateNativeNowPlaying(null)`), sets `playbackAudioAllowed(false)`, keeps `usePlayer` hydrated for display + `remoteProgress` projection (`Playing on <deviceName>`), and routes every UI play/pause/seek/volume/queue gesture through `service.command(...)` targeting the active device.

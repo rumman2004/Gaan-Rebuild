@@ -104,6 +104,11 @@ jest.mock("@react-native-async-storage/async-storage", () => {
   };
 });
 
+jest.mock("@react-native-community/netinfo", () => ({
+  __esModule: true,
+  default: { addEventListener: jest.fn(() => jest.fn()) },
+}));
+
 jest.mock("expo-secure-store", () => {
   const mem = new Map<string, string>();
   return {

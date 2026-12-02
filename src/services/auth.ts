@@ -4,7 +4,7 @@
  * + gaan://oauth/callback, guest mode, display names, and Keystore/Keychain token sealing.
  */
 import "react-native-url-polyfill/auto";
-import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
+import { createClient, type AuthChangeEvent, type Session, type SupabaseClient } from "@supabase/supabase-js";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import type { AuthMode, SessionInfo } from "../types";
@@ -40,10 +40,16 @@ let currentSession: Session | null = null;
 let freshInstall = false;
 let carriedName: string | null = null;
 const authListeners = new Set<(info: SessionInfo) => void>();
+const playbackAuthListeners = new Set<(event: AuthChangeEvent, session: Session | null) => void>();
 
 export function onAuthChanged(cb: (info: SessionInfo) => void): () => void {
   authListeners.add(cb);
   return () => authListeners.delete(cb);
+}
+
+export function onPlaybackAuthChanged(cb: (event: AuthChangeEvent, session: Session | null) => void): () => void {
+  playbackAuthListeners.add(cb);
+  return () => playbackAuthListeners.delete(cb);
 }
 
 function emitAuthChanged(): void {
@@ -72,9 +78,16 @@ export function getSupabaseClient(): SupabaseClient | null {
       flowType: "pkce",
     },
   });
-  client.auth.onAuthStateChange((_event, session) => {
+  client.auth.onAuthStateChange((event, session) => {
     currentSession = session;
     void persistSession(session);
+    for (const listener of playbackAuthListeners) {
+      try {
+        listener(event, session);
+      } catch (error) {
+        console.error("[Gaan] Playback auth listener failed:", error);
+      }
+    }
   });
   return client;
 }
