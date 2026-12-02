@@ -53,11 +53,6 @@ export class PlaybackSyncService {
 
   getState(): PlaybackLocalState { return this.current; }
 
-  canResumeAudio(): boolean {
-    return this.current.phase === "connected" && this.current.hasLease && this.leaseDeadline > this.time.now() &&
-      this.current.state !== null && this.isLocal(this.current.state);
-  }
-
   onReceipt(listener: (receipt: PlaybackCommandReceipt) => void): () => void {
     this.receiptListeners.add(listener);
     return () => this.receiptListeners.delete(listener);

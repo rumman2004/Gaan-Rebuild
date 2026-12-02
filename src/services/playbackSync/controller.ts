@@ -426,7 +426,8 @@ export function startPlaybackCoordinator(
   setPlaybackResumeValidator(() => {
     const state = instance.getState();
     return sessionInfoSync().mode !== "account" ||
-      (state.phase === "connected" && instance.getService()?.canResumeAudio() === true);
+      (state.phase === "connected" && state.hasLease && state.state?.activeDeviceId === state.deviceId &&
+        state.state.activeInstanceId === state.instanceId);
   });
   setPlaybackIntentHandler((intent) => {
     void send(intent).catch(showError);
