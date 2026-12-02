@@ -2,6 +2,19 @@
 
 Live verification against the shared Supabase backend (`LIVE_TEST_RUNBOOK.md`) has **NOT RUN** yet (`Global Auth logout` is **BLOCKED** by current playback-only revocation semantics). Do **not** mark this mobile build release-ready until every live scenario below passes against real credentials and deployed migrations `0006` and `0007`.
 
+## Fencing-specific real-device scenarios (NOT RUN)
+
+Run these on Android and iOS where applicable, with two devices signed into the same QA account. These complement the broader matrix below and must remain `NOT RUN` until device testing is complete.
+
+| Scenario | Required checks | Result |
+| --- | --- | --- |
+| Takeover during background playback | Background the current owner, transfer from the second device, and verify the old native decks stop before `stop_ack`; only the new owner is audible. | NOT RUN |
+| JS suspended while playing | Suspend JS while the phone owns playback and prevent lease renewal; verify the native watchdog stops audio at the monotonic deadline and emits lease expiry. | NOT RUN |
+| Call interruption after takeover | Take over from the phone, trigger/end a call interruption on the old owner, and verify `resumeRequested` is refused because ownership is gone; no stale label/accent remains. | NOT RUN |
+| Rapid transfer back and forth | Transfer A -> B -> A repeatedly; verify no overlap, stop-before-ack ordering, newest epoch ownership, and correct picker/mini-player accent. | NOT RUN |
+| Killed app while playing | Force-kill the active app and wait past the watchdog deadline; verify audio stops and the killed device is stale/offline and not labelled as owner. | NOT RUN |
+| Slow audio stop during takeover | Reproduce a delayed native stop over 1500 ms; verify no `stop_ack`, no retained ownership, and pause/volume-zero fallback on both decks. | NOT RUN |
+
 ---
 
 ## 1. Automated Offline Verification (Executed)

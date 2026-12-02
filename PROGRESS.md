@@ -2,6 +2,21 @@
 
 Live verification against Supabase (`LIVE_TEST_RUNBOOK.md`) has **NOT RUN** yet (`Global Auth logout` is `BLOCKED` by current playback-only revocation semantics). Do not treat this mobile port as release-ready until the live multi-device scenarios in `MOBILE_TEST_CHECKLIST.md` pass with real credentials.
 
+## Native fencing verification boundary
+
+The five fencing fixes have offline regression coverage, but real-device verification is still required. Android `compileDebugKotlin` passed and Expo iOS autolinking resolves the local `gaan-audio` pod. Swift cannot be compiled on this Windows machine, so these iOS pieces remain untested until an iOS/macOS build: lease-required AVPlayer load/play rejection, older-epoch rejection, monotonic lease watchdog expiry and silence, `resumeRequested` interruption gating after takeover, and async dual-deck stop/timeout behavior.
+
+### Required real-device fencing scenarios (all currently NOT RUN)
+
+| Scenario | Fixes exercised | Expected result |
+| --- | --- | --- |
+| Take over during background playback | Silence barrier, native lease, watchdog | Old device stops both native decks before `stop_ack`; the new owner is the only audible device. |
+| JS suspended while playing | Native lease, native watchdog | Let JS suspend with the phone playing, then withhold renewal; native audio stops at the monotonic deadline and emits expiry. |
+| Call interruption after takeover | iOS interruption resume, stale owner UI | Interrupt the old device after another device takes over; it must not resume and must show no active-owner accent/label. |
+| Rapid transfer back and forth | Silence barrier, stale owner UI, lease epochs | Transfer A -> B -> A repeatedly; each loser silences before acknowledgement, and only the newest owner is labelled/accented. |
+| Killed app while playing | Native watchdog, stale owner UI | Kill the active app without JS cleanup; audio stops on deadline, and the device becomes stale/offline with no `Playing on` label. |
+| Slow audio stop during takeover | Silence barrier and timeout fallback | Delay native stop beyond 1500 ms; no `stop_ack` is sent, ownership is not retained, and both decks are paused/muted as the last resort. |
+
 ## Items Depending on Live Verification
 - Live `playback_request` RPC calls against deployed migrations `0006` and `0007` and scheduled `pg_cron` (`gaan-playback-presence`, `gaan-playback-retention`) execution.
 - Private Realtime Broadcast delivery & RLS predicate `playback_topic_ok` denial across accounts (Account A vs Account B).
