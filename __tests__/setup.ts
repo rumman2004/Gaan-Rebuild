@@ -209,6 +209,14 @@ jest.mock("expo-blur", () => {
   return { BlurView: View };
 });
 
+jest.mock("expo-video", () => {
+  const { View } = require("react-native");
+  return {
+    VideoView: View,
+    useVideoPlayer: () => ({ play: jest.fn(), pause: jest.fn(), loop: true, muted: true }),
+  };
+});
+
 jest.mock("react-native-reanimated", () => {
   const React = require("react");
   const { View, Text, ScrollView, Pressable } = require("react-native");

@@ -57,13 +57,12 @@ import { engineBoot } from "./src/services/audio";
 import { initAutoplay } from "./src/services/autoplay";
 import { installPlayerRouting, startPlaybackCoordinator } from "./src/services/playbackSync/controller";
 import { setPlaybackAudioAllowed } from "./src/services/playbackSync/audioGate";
-import { sessionInfoSync } from "./src/services/auth";
 import {
   checkInitialAudioFileLaunch,
   handleIncomingFileUris,
   isIncomingAudioLink,
 } from "./src/services/localLibrary";
-import { finishGoogleSignIn } from "./src/services/auth";
+import { finishGoogleSignIn, sessionInfoSync } from "./src/services/auth";
 
 /* Keep the native splash on screen until we explicitly hide it */
 SplashScreen.preventAutoHideAsync().catch(() => {/* already hidden */});

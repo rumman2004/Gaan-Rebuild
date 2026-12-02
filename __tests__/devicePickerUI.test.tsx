@@ -1,0 +1,217 @@
+import React from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { ConnectDeviceButton } from "../src/components/ConnectDeviceButton";
+import { DevicePickerModal } from "../src/components/DevicePickerModal";
+import { FloatingMiniPlayer } from "../src/components/layout/FloatingMiniPlayer";
+import { NowPlayingModal } from "../src/components/NowPlayingModal";
+import { SettingsScreen } from "../src/screens/SettingsScreen";
+import {
+  createPlaybackAudioAdapter,
+  startPlaybackCoordinator,
+  stopPlaybackCoordinator,
+} from "../src/services/playbackSync/controller";
+import { installPlaybackCrypto } from "../src/services/playbackSync/identity";
+import { MobilePlaybackCoordinator, type PlaybackEnvironment } from "../src/services/playbackSync/lifecycle";
+import { usePlayback } from "../src/store/playback";
+import { usePlayer } from "../src/store/player";
+import { useSession } from "../src/store/session";
+import { useUI } from "../src/store/ui";
+import {
+  DEVICE,
+  INSTANCE,
+  OTHER,
+  receipt,
+  response,
+  SimulatedPlaybackTransport,
+  state,
+  testClock,
+  TRACK,
+  USER,
+} from "./playbackSync.fixtures";
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await jest.advanceTimersByTimeAsync(0);
+}
+
+describe("Phase 4 & 5 remote indicator, ConnectDeviceButton, DevicePickerModal, and Settings", () => {
+  let transport: SimulatedPlaybackTransport;
+  let coordinator: MobilePlaybackCoordinator;
+
+  beforeEach(async () => {
+    jest.useFakeTimers();
+    installPlaybackCrypto();
+    transport = new SimulatedPlaybackTransport();
+    useSession.setState({
+      mode: "account",
+      userId: USER,
+      username: "ryuu",
+      displayName: "Ryuu",
+      loaded: true,
+      freshInstall: false,
+      needsUsername: false,
+    });
+    useUI.setState({
+      nowPlayingOpen: false,
+      devicePickerOpen: false,
+      settingsOpen: true,
+      settingsCategory: "account",
+      dialog: null,
+      toasts: [],
+    });
+    usePlayer.setState({
+      queue: [TRACK],
+      index: 0,
+      playing: true,
+      buffering: false,
+      position: 15,
+      duration: 180,
+      volume: 0.7,
+      muted: false,
+      shuffle: false,
+      repeat: "off",
+      autoplayCount: 0,
+      blendInto: null,
+      error: null,
+    });
+
+    const env: PlaybackEnvironment = {
+      userId: () => USER,
+      session: async () => ({ userId: USER, sessionId: "sess-ui", accessToken: "jwt-ui" }),
+      identity: async () => ({ deviceId: DEVICE, name: "My Android" }),
+      saveName: async (name) => ({ deviceId: DEVICE, name }),
+      uuid: () => INSTANCE,
+      foreground: () => true,
+      onForeground: () => () => {},
+      onProfile: () => () => {},
+      onToken: () => () => {},
+      onNetwork: () => () => {},
+      transport: () => transport,
+      platform: "android",
+      appVersion: "1.1.2",
+    };
+
+    coordinator = new MobilePlaybackCoordinator(createPlaybackAudioAdapter(), testClock, env);
+    startPlaybackCoordinator(coordinator);
+    await flushMicrotasks();
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      await stopPlaybackCoordinator(true);
+    });
+    jest.useRealTimers();
+  });
+
+  test("FloatingMiniPlayer and NowPlayingModal display Playing on <device> when active elsewhere and ConnectDeviceButton opens picker", async () => {
+    await render(<FloatingMiniPlayer />);
+    expect(screen.getByText("Playing on Computer")).toBeTruthy();
+    const connectBtn = screen.getByLabelText("Connected to Computer. Switch playback device");
+    await fireEvent.press(connectBtn);
+    expect(useUI.getState().devicePickerOpen).toBe(true);
+
+    // Offline active owner removes Playing on badge cleanly
+    await act(async () => {
+      const cur = usePlayback.getState();
+      usePlayback.setState({
+        devices: cur.devices.map((d) => (d.deviceId === OTHER ? { ...d, online: false } : d)),
+      });
+    });
+    expect(screen.queryByText("Playing on Computer")).toBeNull();
+
+    // Disconnected state disables play/next controls and shows Retry in NowPlayingModal
+    await act(async () => {
+      const cur = usePlayback.getState();
+      usePlayback.setState({
+        phase: "reconnecting",
+        error: "PLAYBACK_CONNECTION_FAILED",
+        devices: cur.devices.map((d) => (d.deviceId === OTHER ? { ...d, online: true } : d)),
+      });
+      useUI.setState({ nowPlayingOpen: true });
+    });
+    await render(<NowPlayingModal />);
+    expect(screen.getByLabelText("Retry playback connection")).toBeTruthy();
+
+    // Guest mode hides ConnectDeviceButton
+    await act(async () => {
+      useSession.setState({ mode: "guest", userId: null });
+    });
+    const guestBtn = await render(<ConnectDeviceButton />);
+    expect(guestBtn.toJSON()).toBeNull();
+  });
+
+  test("DevicePickerModal lists This phone first, handles live transfer receipt, and excludes stale devices", async () => {
+    await act(async () => {
+      useUI.getState().openDevicePicker();
+    });
+    await render(<DevicePickerModal />);
+
+    expect(screen.getByText("Connect to a device")).toBeTruthy();
+    expect(screen.getByText("This phone")).toBeTruthy();
+    expect(screen.getByText("Computer")).toBeTruthy();
+
+    // Trigger transfer to This phone and verify Connecting -> receipt applied -> auto close
+    let resolveTransfer!: (value: unknown) => void;
+    const origRequest = transport.request.bind(transport);
+    jest.spyOn(transport, "request").mockImplementation((action, payload, reqId) => {
+      if (action === "transfer") {
+        return new Promise((resolve) => {
+          resolveTransfer = resolve;
+        });
+      }
+      return origRequest(action, payload, reqId);
+    });
+
+    await fireEvent.press(screen.getByLabelText("This phone, Available"));
+    expect(screen.getByText(/Connecting…/)).toBeTruthy();
+
+    const transferredState = state({
+      activeDeviceId: DEVICE,
+      activeInstanceId: INSTANCE,
+      ownerEpoch: 2,
+      seq: 3,
+      playing: true,
+    });
+    const pendingCmd = receipt({
+      commandId: "40000000-0000-4000-8000-000000000099",
+      action: "transfer",
+      type: "transfer",
+      targetDeviceId: DEVICE,
+      targetInstanceId: INSTANCE,
+      ownerEpoch: 2,
+      seq: 3,
+      status: "pending",
+    });
+
+    await act(async () => {
+      transport.value = response(transferredState);
+      resolveTransfer({ ...transport.value, command: pendingCmd });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      transport.emit({
+        event: "command",
+        payload: { ...pendingCmd, status: "applied", acknowledgedMs: Date.now() },
+      });
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(600);
+    });
+
+    expect(useUI.getState().devicePickerOpen).toBe(false);
+  });
+
+  test("SettingsScreen renders Playback devices management without Sign out / Log out conflation", async () => {
+    await render(<SettingsScreen />);
+    expect(screen.getByText("Playback devices")).toBeTruthy();
+    expect(screen.getByText("This phone's device name")).toBeTruthy();
+    expect(screen.getByText("Playback sync status")).toBeTruthy();
+    expect(screen.getByText("Remove other playback devices")).toBeTruthy();
+    expect(screen.getByText("Remove from playback devices")).toBeTruthy();
+    expect(
+      screen.getByText("Ends multi-device playback on this phone (keeps your account signed in)")
+    ).toBeTruthy();
+  });
+});

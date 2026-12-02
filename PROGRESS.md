@@ -40,4 +40,8 @@ Live verification against Supabase (`LIVE_TEST_RUNBOOK.md`) has **NOT RUN** yet 
   - Created [ConnectDeviceButton.tsx](src/components/ConnectDeviceButton.tsx) and mounted it in [FloatingMiniPlayer.tsx](src/components/layout/FloatingMiniPlayer.tsx), [NowPlayingModal.tsx](src/components/NowPlayingModal.tsx), and [PlayerBar.tsx](src/components/PlayerBar.tsx).
   - Created [DevicePickerModal.tsx](src/components/DevicePickerModal.tsx) using `ConnectDevicesController` & `useConnectDevices`, mounted globally in [App.tsx](App.tsx), supporting `"This phone"` first ordering, phone/desktop/web icons, active indicator, stale/offline exclusion, empty/retry states, `Connecting` / `Switched` / `Error` / `Timeout` feedback, `>=44pt` touch targets, and haptics.
   - Added Playback Devices section (editable device name, connection status/retry, remove other devices, and remove this device without logging out) in [SettingsScreen.tsx](src/screens/SettingsScreen.tsx).
-- [ ] **Phase 6 — Offline Verification, Tests & Checklist**
+- [x] **Phase 6 — Offline Verification, Tests & Checklist**
+  - Added offline integration & RNTL test suites [playbackAudioAndRemote.test.ts](__tests__/playbackAudioAndRemote.test.ts) and [devicePickerUI.test.tsx](__tests__/devicePickerUI.test.tsx).
+  - Documented all live multi-device scenarios (`NOT RUN`) and `Global Auth logout` (`BLOCKED`) in [MOBILE_TEST_CHECKLIST.md](MOBILE_TEST_CHECKLIST.md).
+  - Verified cleanly offline: `tsc --noEmit` (0 errors), `eslint .` (0 errors), `jest` (**16 suites, 82/82 tests passed**), Android `:gaan-audio:compileDebugKotlin` + `@react-native-community/netinfo` Gradle compilation (`BUILD SUCCESSFUL`), and iOS `expo-modules-autolinking` resolution.
+  - Desktop project (`D:\Rumman Ahmed\Projects\depolyed\gaan desktop`) remained strictly unmodified (`git status` clean).

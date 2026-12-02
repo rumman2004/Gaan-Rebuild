@@ -273,7 +273,7 @@ async function send(intent: PlaybackIntent): Promise<void> {
 }
 
 function route(intent: PlaybackIntent): boolean {
-  if (!coordinator || inRoom()) return false;
+  if (isPlaybackInternal() || !coordinator || inRoom()) return false;
   const playback = usePlayback.getState();
   if (sessionInfoSync().mode !== "account" && playback.phase === "signed-out") return false;
   void send(intent).catch(showError);

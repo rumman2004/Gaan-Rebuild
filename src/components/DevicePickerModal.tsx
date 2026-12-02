@@ -261,7 +261,11 @@ function DevicePickerSheet({ onClose }: { onClose: () => void }) {
                           style={[styles.rowName, { color: rowColor }]}
                           numberOfLines={1}
                         >
-                          {dev.local ? `This phone (${dev.name})` : dev.name}
+                          {dev.local
+                            ? dev.name === "This phone"
+                              ? "This phone"
+                              : `This phone (${dev.name})`
+                            : dev.name}
                         </Text>
                       </View>
                       <Text
