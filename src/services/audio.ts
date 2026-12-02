@@ -45,6 +45,7 @@ import { localTrackUrl } from "./localLibrary";
 import { localGainDb, resolveStream, retryStream } from "./musicService";
 import { emitPlayEvent } from "./playbackEvents";
 import { canResumePlaybackAudio, playbackAudioAllowed } from "./playbackSync/audioGate";
+import { PLAYBACK_AUDIO_STOP_TIMEOUT_MS } from "./playbackSync/types";
 
 export { EQ_BANDS };
 
@@ -1151,8 +1152,23 @@ export async function silenceAudio(): Promise<void> {
   disarmSilenceTail();
   flushAccum("stop");
   if (!initialized) return;
-  const stops = await Promise.allSettled([stopNativeDeck("A"), stopNativeDeck("B")]);
-  const failed = stops.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  const stopResults = Promise.allSettled([stopNativeDeck("A"), stopNativeDeck("B")]);
+  let timeout: ReturnType<typeof setTimeout> | null = null;
+  const result = await Promise.race([
+    stopResults.then((value) => ({ kind: "stopped" as const, value })),
+    new Promise<{ kind: "timeout" }>((resolve) => {
+      timeout = setTimeout(() => resolve({ kind: "timeout" }), PLAYBACK_AUDIO_STOP_TIMEOUT_MS);
+    }),
+  ]);
+  if (timeout) clearTimeout(timeout);
+  if (result.kind === "timeout") {
+    void Promise.allSettled([
+      pauseNativeDeck("A"), pauseNativeDeck("B"),
+      setNativeDeckVolume("A", 0), setNativeDeckVolume("B", 0),
+    ]);
+    throw Object.assign(new Error("PLAYBACK_AUDIO_TIMEOUT"), { code: "PLAYBACK_AUDIO_TIMEOUT" });
+  }
+  const failed = result.value.find((stop): stop is PromiseRejectedResult => stop.status === "rejected");
   if (failed) throw new Error("PLAYBACK_AUDIO_FAILED", { cause: failed.reason });
   void updateNativeNowPlaying(null, false, 0).catch((error: unknown) => {
     console.warn("[Gaan] Could not clear native now-playing metadata after stopping audio:", error);
