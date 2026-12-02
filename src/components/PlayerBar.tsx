@@ -24,6 +24,7 @@ import {
   Users,
 } from "lucide-react-native";
 import { openCreateMenu } from "./CreateMenuButton";
+import { ConnectDeviceButton } from "./ConnectDeviceButton";
 import { FloatingMiniPlayer } from "./layout/FloatingMiniPlayer";
 import { useLibrary } from "../store/library";
 import {
@@ -188,6 +189,7 @@ export function PlayerBar({ bottomOffset }: { bottomOffset?: number }) {
             <VolumeRow disabled={disconnected} />
           </View>
         )}
+        <ConnectDeviceButton variant="bar" />
         <Pressable
           onPress={() => useUI.getState().toggleNowPlaying()}
           onLongPress={openCreateMenu}

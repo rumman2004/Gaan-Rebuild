@@ -35,5 +35,9 @@ Live verification against Supabase (`LIVE_TEST_RUNBOOK.md`) has **NOT RUN** yet 
 - [x] **Phase 4 — Phone as Remote Control UI**
   - Implemented interpolated server-clock timeline projection (`projectedRemotePositionSec`, `useDisplayedPlaybackPosition`) in [remoteProgress.ts](src/services/playbackSync/remoteProgress.ts) without invoking native audio.
   - Updated [FloatingMiniPlayer.tsx](src/components/layout/FloatingMiniPlayer.tsx), [NowPlayingModal.tsx](src/components/NowPlayingModal.tsx), [PlayerBar.tsx](src/components/PlayerBar.tsx), and [SeekBar.tsx](src/components/SeekBar.tsx) to show `"Playing on <device name>"`, live remote seek progress, remote volume control, and disabled/retry UI when disconnected or revoked.
-- [ ] **Phase 5 — Quick Device Switch & Settings**
+- [x] **Phase 5 — Quick Device Switch & Settings**
+  - Added `devicePickerOpen`, `openDevicePicker`, and `closeDevicePicker` to [ui.ts](src/store/ui.ts).
+  - Created [ConnectDeviceButton.tsx](src/components/ConnectDeviceButton.tsx) and mounted it in [FloatingMiniPlayer.tsx](src/components/layout/FloatingMiniPlayer.tsx), [NowPlayingModal.tsx](src/components/NowPlayingModal.tsx), and [PlayerBar.tsx](src/components/PlayerBar.tsx).
+  - Created [DevicePickerModal.tsx](src/components/DevicePickerModal.tsx) using `ConnectDevicesController` & `useConnectDevices`, mounted globally in [App.tsx](App.tsx), supporting `"This phone"` first ordering, phone/desktop/web icons, active indicator, stale/offline exclusion, empty/retry states, `Connecting` / `Switched` / `Error` / `Timeout` feedback, `>=44pt` touch targets, and haptics.
+  - Added Playback Devices section (editable device name, connection status/retry, remove other devices, and remove this device without logging out) in [SettingsScreen.tsx](src/screens/SettingsScreen.tsx).
 - [ ] **Phase 6 — Offline Verification, Tests & Checklist**

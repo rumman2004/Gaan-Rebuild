@@ -281,6 +281,7 @@ jest.mock("react-native-gesture-handler", () => {
       "minDistance",
       "activeOffsetX",
       "activeOffsetY",
+      "onBegin",
       "onStart",
       "onUpdate",
       "onEnd",
@@ -341,6 +342,8 @@ jest.mock("youtubei.js", () => ({
   UniversalCache: jest.fn(),
   Platform: { shim: {} },
 }));
+
+jest.mock("expo-crypto", () => jest.requireActual("node:crypto"));
 
 jest.mock("react-native-safe-area-context", () => {
   const { View } = require("react-native");

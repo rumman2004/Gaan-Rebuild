@@ -51,6 +51,7 @@ import type { LyricsResult } from "../types";
 import { upgradeArtwork } from "../utils/artwork";
 import { shortTitle, titleSource } from "../utils/format";
 import { SleepTimerButton } from "./AudioModals";
+import { ConnectDeviceButton } from "./ConnectDeviceButton";
 import { FitText } from "./FitText";
 import { requestLyrics } from "./LyricsCenter";
 import { LyricsTiming } from "./LyricsTiming";
@@ -372,12 +373,17 @@ export function NowPlayingModal() {
                 </View>
               ) : remoteLabel ? (
                 <View style={styles.remoteBannerRow}>
-                  <View style={styles.remotePill}>
+                  <Pressable
+                    onPress={() => useUI.getState().openDevicePicker()}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Playing on ${remoteLabel}. Switch device`}
+                    style={styles.remotePill}
+                  >
                     <Speaker size={13} color="#1ed760" />
                     <Text style={styles.remotePillText} numberOfLines={1}>
                       Playing on {remoteLabel}
                     </Text>
-                  </View>
+                  </Pressable>
                 </View>
               ) : null}
 
@@ -448,11 +454,17 @@ export function NowPlayingModal() {
                     <Text style={styles.likePillText}>{liked ? "In Library" : "Add to Library"}</Text>
                   </Pressable>
                 )}
+                {hideVolumeBar && !remoteLabel && (
+                  <ConnectDeviceButton variant="nowPlaying" lightOnDark />
+                )}
               </View>
 
               {(!hideVolumeBar || !!remoteLabel) && (
-                <View style={{ marginTop: 4 }}>
-                  <VolumeRow lightOnDark disabled={disconnected} />
+                <View style={styles.volumeConnectRow}>
+                  <View style={{ flex: 1 }}>
+                    <VolumeRow lightOnDark disabled={disconnected} />
+                  </View>
+                  <ConnectDeviceButton variant="nowPlaying" lightOnDark />
                 </View>
               )}
             </View>
@@ -669,7 +681,16 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   bottomUtil: {
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  volumeConnectRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 4,
   },
   likePill: {
     minHeight: 36,

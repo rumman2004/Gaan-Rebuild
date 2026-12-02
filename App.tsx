@@ -34,6 +34,7 @@ import { RootNavigator } from "./src/navigation/RootNavigator";
 import { OnboardingScreen } from "./src/screens/OnboardingScreen";
 import { NowPlayingModal } from "./src/components/NowPlayingModal";
 import { OutputRouteModal } from "./src/components/AudioModals";
+import { DevicePickerModal } from "./src/components/DevicePickerModal";
 import { AccountModals } from "./src/components/AccountModals";
 import { DialogModal } from "./src/components/DialogModal";
 import { PlaylistPickerModal } from "./src/components/PlaylistPickerModal";
@@ -229,6 +230,7 @@ function Inner() {
       {/* Global overlays — always rendered so stores can open them */}
       <NowPlayingModal />
       <OutputRouteModal />
+      <DevicePickerModal />
       <AccountModals />
       <DialogModal />
       <PlaylistPickerModal />

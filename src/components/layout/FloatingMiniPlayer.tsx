@@ -31,6 +31,7 @@ import { useSettings } from "../../store/settings";
 import { useUI } from "../../store/ui";
 import { MOTION, RADII, SHADOWS, TOUCH_TARGET_MIN, rgbStr, useDynamicTheme, useTheme } from "../../theme";
 import { shortTitle } from "../../utils/format";
+import { ConnectDeviceButton } from "../ConnectDeviceButton";
 import { FitText } from "../FitText";
 import { Artwork } from "../primitives";
 
@@ -212,6 +213,8 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
               <Plus size={19} color={theme.inkDim} />
             )}
           </Pressable>
+
+          <ConnectDeviceButton variant="compact" />
 
           <Pressable
             disabled={disconnected}

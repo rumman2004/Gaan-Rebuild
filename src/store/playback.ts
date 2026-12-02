@@ -25,13 +25,25 @@ export function resetPlaybackStore(): void {
 export function isRemotePlayback(local: PlaybackLocalState): boolean {
   const activeId = local.state?.activeDeviceId;
   if (!activeId || local.hasLease) return false;
-  return activeId !== local.deviceId || local.state?.activeInstanceId !== local.instanceId;
+  if (activeId === local.deviceId && local.state?.activeInstanceId === local.instanceId) {
+    return false;
+  }
+  const active = activePlaybackDevice(local);
+  return Boolean(active && active.online);
 }
 
 export function activePlaybackDevice(local: PlaybackLocalState): PlaybackDevice | null {
   const activeId = local.state?.activeDeviceId;
   if (!activeId) return null;
-  return local.devices.find((d) => d.deviceId === activeId) ?? null;
+  return (
+    local.devices.find(
+      (d) =>
+        d.deviceId === activeId &&
+        (!local.state?.activeInstanceId || d.instanceId === local.state.activeInstanceId)
+    ) ??
+    local.devices.find((d) => d.deviceId === activeId) ??
+    null
+  );
 }
 
 export function remoteDeviceLabel(local: PlaybackLocalState): string | null {
