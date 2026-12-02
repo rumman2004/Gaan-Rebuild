@@ -1,3 +1,11 @@
+# PROVISIONAL: built on an unverified contract
+
+Live Supabase deployment, Realtime authorization, Cron, and real-device playback
+have not been verified. This implementation is not release-ready; see
+[MOBILE_HANDOFF.md](./MOBILE_HANDOFF.md), [MOBILE_PLAN.md](./MOBILE_PLAN.md),
+and [MOBILE_TEST_CHECKLIST.md](./MOBILE_TEST_CHECKLIST.md) for the current
+boundary and remaining live verification.
+
 # GAAN Mobile (Android & iOS)
 
 React Native + Expo Development Build port of the **GAAN** desktop music streaming & local library app (`D:\Rumman Ahmed\Projects\depolyed\gaan desktop`), with full feature parity across playback DSP, discovery, lyrics, offline M4A downloads, Listen-Together rooms, Spotify import/matching, AI Smart Shuffle, and GAAN Replay.
