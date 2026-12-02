@@ -141,6 +141,23 @@ describe("Phase 4 & 5 remote indicator, ConnectDeviceButton, DevicePickerModal, 
     expect(guestBtn.toJSON()).toBeNull();
   });
 
+  test("a stale active owner removes the label, accent, and remote-controls state", async () => {
+    await render(<ConnectDeviceButton variant="nowPlaying" />);
+    expect(screen.getByLabelText("Connected to Computer. Switch playback device")).toBeTruthy();
+
+    await act(async () => {
+      const cur = usePlayback.getState();
+      usePlayback.setState({
+        devices: cur.devices.map((device) => device.deviceId === OTHER
+          ? { ...device, online: true, lastSeenMs: Date.now() - 20_001 }
+          : device),
+      });
+    });
+
+    expect(screen.queryByLabelText("Connected to Computer. Switch playback device")).toBeNull();
+    expect(screen.getByLabelText("Connect to a device")).toBeTruthy();
+  });
+
   test("DevicePickerModal lists This phone first, handles live transfer receipt, and excludes stale devices", async () => {
     await act(async () => {
       useUI.getState().openDevicePicker();
