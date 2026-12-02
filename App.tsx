@@ -57,6 +57,7 @@ import { engineBoot } from "./src/services/audio";
 import { initAutoplay } from "./src/services/autoplay";
 import { installPlayerRouting, startPlaybackCoordinator } from "./src/services/playbackSync/controller";
 import { setPlaybackAudioAllowed } from "./src/services/playbackSync/audioGate";
+import { setNativePlaybackLeaseRequired } from "./src/services/audioBridge";
 import {
   checkInitialAudioFileLaunch,
   handleIncomingFileUris,
@@ -158,6 +159,7 @@ function useBootstrap(onReady: () => void) {
         if (sessionInfoSync().mode === "account") {
           setPlaybackAudioAllowed(false);
         }
+        await setNativePlaybackLeaseRequired(sessionInfoSync().mode === "account");
         installPlayerRouting();
         await engineBoot();
         const unPlayback = startPlaybackCoordinator();

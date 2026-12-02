@@ -23,7 +23,7 @@ import {
   isPlaybackDisconnected,
   playbackStatusSummary,
   remoteDeviceLabel,
-  usePlayback,
+  usePlaybackPresence,
 } from "../../store/playback";
 import { shownTrack, usePlayer } from "../../store/player";
 import { useSession } from "../../store/session";
@@ -47,9 +47,10 @@ export function FloatingMiniPlayer({ bottomOverride }: { bottomOverride?: number
   const next = usePlayer((s) => s.next);
   const prev = usePlayer((s) => s.prev);
   const accountMode = useSession((s) => s.mode === "account");
-  const remoteLabel = usePlayback(remoteDeviceLabel);
-  const disconnected = usePlayback((s) => isPlaybackDisconnected(s, accountMode));
-  const statusSummary = usePlayback(playbackStatusSummary);
+  const playback = usePlaybackPresence();
+  const remoteLabel = remoteDeviceLabel(playback);
+  const disconnected = isPlaybackDisconnected(playback, accountMode);
+  const statusSummary = playbackStatusSummary(playback);
 
   const liked = useLibrary((s) => (track ? s.liked.some((t) => t.id === track.id) : false));
   const toggleLike = useLibrary((s) => s.toggleLike);

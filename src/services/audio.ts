@@ -44,7 +44,7 @@ import {
 import { localTrackUrl } from "./localLibrary";
 import { localGainDb, resolveStream, retryStream } from "./musicService";
 import { emitPlayEvent } from "./playbackEvents";
-import { playbackAudioAllowed } from "./playbackSync/audioGate";
+import { canResumePlaybackAudio, playbackAudioAllowed } from "./playbackSync/audioGate";
 
 export { EQ_BANDS };
 
@@ -992,6 +992,9 @@ export function initAudioEngine(): void {
         tap.cancelPending();
         if (typeof a.seekTime === "number") usePlayer.getState().seek(a.seekTime);
         break;
+      case "resumeRequested":
+        if (canResumePlaybackAudio()) tap.press("play");
+        break;
     }
   });
 
@@ -1125,7 +1128,7 @@ export function getMeasuredPositionSec(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : 0;
 }
 
-export function silenceAudio(): void {
+export async function silenceAudio(): Promise<void> {
   loadSeq += 1;
   loadingTask = null;
   transitionToken += 1;
@@ -1148,15 +1151,18 @@ export function silenceAudio(): void {
   disarmSilenceTail();
   flushAccum("stop");
   if (!initialized) return;
-  void stopNativeDeck("A");
-  void stopNativeDeck("B");
-  updateMediaSession(null, false, 0);
+  const stops = await Promise.allSettled([stopNativeDeck("A"), stopNativeDeck("B")]);
+  const failed = stops.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (failed) throw new Error("PLAYBACK_AUDIO_FAILED", { cause: failed.reason });
+  void updateNativeNowPlaying(null, false, 0).catch((error: unknown) => {
+    console.warn("[Gaan] Could not clear native now-playing metadata after stopping audio:", error);
+  });
 }
 
 export async function syncPlaybackAudio(track: Track | null, playing: boolean): Promise<void> {
   if (!initialized || !playbackAudioAllowed()) return;
   if (!track) {
-    silenceAudio();
+    await silenceAudio();
     return;
   }
   if (loadingTask && loadingTask.id === track.id) {

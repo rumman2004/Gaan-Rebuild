@@ -12,6 +12,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -35,6 +38,9 @@ internal object GaanMediaBus {
   @Volatile var durationSec: Double = 0.0
   @Volatile var playing: Boolean = false
   @Volatile var positionSec: Double = 0.0
+  @Volatile var playbackLeaseDeadlineElapsed: Long = 0L
+  @Volatile var playbackLeaseEpoch: Long = -1L
+  @Volatile var onPlaybackLeaseExpired: ((Long) -> Unit)? = null
 
   fun emitAction(action: String, seekTime: Double? = null) {
     onRemoteAction?.invoke(action, seekTime)
@@ -53,6 +59,8 @@ class GaanPlaybackService : Service() {
   private val io = Executors.newSingleThreadExecutor()
   private var lastArtworkUri: String? = null
   private var cachedArtwork: Bitmap? = null
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private var leaseExpiryRunnable: Runnable? = null
 
   override fun onCreate() {
     super.onCreate()
@@ -88,6 +96,9 @@ class GaanPlaybackService : Service() {
       })
       isActive = true
     }
+    if (GaanMediaBus.playbackLeaseDeadlineElapsed > 0L) {
+      schedulePlaybackLeaseExpiry(GaanMediaBus.playbackLeaseDeadlineElapsed, GaanMediaBus.playbackLeaseEpoch)
+    }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -104,6 +115,9 @@ class GaanPlaybackService : Service() {
   }
 
   override fun onDestroy() {
+    leaseExpiryRunnable?.let(mainHandler::removeCallbacks)
+    leaseExpiryRunnable = null
+    mainHandler.removeCallbacksAndMessages(null)
     GaanMediaBus.service = null
     mediaSession?.isActive = false
     mediaSession?.release()
@@ -119,6 +133,30 @@ class GaanPlaybackService : Service() {
     if (title == null) {
       stopForeground(STOP_FOREGROUND_REMOVE)
       return
+    }
+
+    fun schedulePlaybackLeaseExpiry(deadlineElapsed: Long, ownerEpoch: Long) {
+      mainHandler.post {
+        leaseExpiryRunnable?.let(mainHandler::removeCallbacks)
+        val expired = Runnable {
+          if (GaanMediaBus.playbackLeaseDeadlineElapsed == deadlineElapsed &&
+            GaanMediaBus.playbackLeaseEpoch == ownerEpoch && deadlineElapsed <= SystemClock.elapsedRealtime()) {
+            GaanMediaBus.onPlaybackLeaseExpired?.invoke(ownerEpoch)
+          } else if (GaanMediaBus.playbackLeaseDeadlineElapsed == deadlineElapsed &&
+            GaanMediaBus.playbackLeaseEpoch == ownerEpoch) {
+            schedulePlaybackLeaseExpiry(deadlineElapsed, ownerEpoch)
+          }
+        }
+        leaseExpiryRunnable = expired
+        mainHandler.postDelayed(expired, (deadlineElapsed - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+      }
+    }
+
+    fun clearPlaybackLeaseExpiry() {
+      mainHandler.post {
+        leaseExpiryRunnable?.let(mainHandler::removeCallbacks)
+        leaseExpiryRunnable = null
+      }
     }
     val uri = GaanMediaBus.artworkUri
     if (uri != lastArtworkUri) {

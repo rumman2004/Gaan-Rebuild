@@ -5,7 +5,7 @@ import { MonitorSpeaker } from "lucide-react-native";
 import {
   onlinePlaybackDeviceCount,
   remoteDeviceLabel,
-  usePlayback,
+  usePlaybackPresence,
 } from "../store/playback";
 import { useSession } from "../store/session";
 import { useUI } from "../store/ui";
@@ -22,8 +22,9 @@ export function ConnectDeviceButton({
 }: ConnectDeviceButtonProps) {
   const theme = useTheme();
   const accountMode = useSession((s) => s.mode === "account");
-  const remoteLabel = usePlayback(remoteDeviceLabel);
-  const onlineCount = usePlayback(onlinePlaybackDeviceCount);
+  const playback = usePlaybackPresence();
+  const remoteLabel = remoteDeviceLabel(playback);
+  const onlineCount = onlinePlaybackDeviceCount(playback);
   const hasOtherDevices = onlineCount > 1;
   const openDevicePicker = useUI((s) => s.openDevicePicker);
 

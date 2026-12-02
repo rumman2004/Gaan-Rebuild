@@ -31,7 +31,7 @@ import {
   isPlaybackDisconnected,
   playbackStatusSummary,
   remoteDeviceLabel,
-  usePlayback,
+  usePlaybackPresence,
 } from "../store/playback";
 import { shownTrack, usePlayer } from "../store/player";
 import { useRoom } from "../store/room";
@@ -66,9 +66,10 @@ export function PlayerBar({ bottomOffset }: { bottomOffset?: number }) {
   const toggleLike = useLibrary((s) => s.toggleLike);
   const hideVolumeBar = useSettings((s) => s.hideVolumeBar);
   const accountMode = useSession((s) => s.mode === "account");
-  const remoteLabel = usePlayback(remoteDeviceLabel);
-  const disconnected = usePlayback((s) => isPlaybackDisconnected(s, accountMode));
-  const statusSummary = usePlayback(playbackStatusSummary);
+  const playback = usePlaybackPresence();
+  const remoteLabel = remoteDeviceLabel(playback);
+  const disconnected = isPlaybackDisconnected(playback, accountMode);
+  const statusSummary = playbackStatusSummary(playback);
 
   const lyricsOpen = useUI((s) => s.lyricsOpen);
   const rightPanel = useUI((s) => s.rightPanel);

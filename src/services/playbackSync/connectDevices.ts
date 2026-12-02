@@ -32,12 +32,18 @@ export interface ConnectDevicesState {
   retrying: boolean;
 }
 
+export const PLAYBACK_PRESENCE_TIMEOUT_MS = 20_000;
+
+export function isFreshPlaybackDevice(device: PlaybackDevice, serverNow: number): boolean {
+  return device.online && device.lastSeenMs >= serverNow - PLAYBACK_PRESENCE_TIMEOUT_MS;
+}
+
 export function connectDeviceList(playback: PlaybackLocalState, serverNow: number): ConnectDevice[] {
   const active = playback.state;
   return playback.devices.filter((device) => device.deviceId === playback.deviceId ||
-    (device.online && device.lastSeenMs > serverNow - 20000)).map((device): ConnectDevice => {
+    isFreshPlaybackDevice(device, serverNow)).map((device): ConnectDevice => {
     const local = device.deviceId === playback.deviceId;
-    const online = device.online && device.lastSeenMs > serverNow - 20000;
+    const online = isFreshPlaybackDevice(device, serverNow);
     const owns = online && active?.activeDeviceId === device.deviceId && active.activeInstanceId === device.instanceId;
     return { ...device, local, online, active: owns,
       selectable: online && playback.phase === "connected" && !owns && (!local || device.instanceId === playback.instanceId),
@@ -148,8 +154,8 @@ export class ConnectDevicesController {
     this.expiryTimer = null;
     if (this.listeners.size) {
       const now = this.serverAt + Math.max(0, this.clock.now() - this.observedAt);
-      const deadlines = local.devices.filter((device) => device.online && device.lastSeenMs + 20000 > now)
-        .map((device) => device.lastSeenMs + 20000 - now);
+      const deadlines = local.devices.filter((device) => isFreshPlaybackDevice(device, now))
+        .map((device) => device.lastSeenMs + PLAYBACK_PRESENCE_TIMEOUT_MS - now);
       if (deadlines.length) this.expiryTimer = this.clock.schedule(this.update, Math.min(...deadlines) + 1);
     }
     for (const listener of this.listeners) listener();

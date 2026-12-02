@@ -6,11 +6,11 @@ import { usePlayback, resetPlaybackStore } from "../../store/playback";
 import { inRoom } from "../../store/room";
 import { useSettings } from "../../store/settings";
 import { useUI } from "../../store/ui";
-import { playbackAudioAllowed, setPlaybackAudioAllowed } from "./audioGate";
+import { playbackAudioAllowed, setPlaybackAudioAllowed, setPlaybackResumeValidator } from "./audioGate";
+import { clearNativePlaybackLease, setNativePlaybackLease, setNativePlaybackLeaseRequired, subscribeAudioEvent } from "../audioBridge";
 import { getPlaybackIdentity, playbackDeviceName } from "./identity";
 import {
   isPlaybackInternal,
-  routePlaybackIntent,
   setPlaybackIntentHandler,
   withPlaybackInternal,
   type PlaybackIntent,
@@ -148,9 +148,9 @@ export function createPlaybackAudioAdapter(): PlaybackAudioAdapter {
   return {
     snapshot,
     applyState,
-    silence: () => {
+    silence: async () => {
       setPlaybackAudioAllowed(false);
-      silenceAudio();
+      await silenceAudio();
     },
     publishSnapshot: snapshot,
   };
@@ -397,6 +397,20 @@ function handleCoordinatorState(next: PlaybackLocalState): void {
     next.devices.find((d) => d.deviceId === next.deviceId)?.name ??
     usePlayback.getState().deviceName;
   usePlayback.setState({ ...next, deviceName: activeDeviceName ?? null });
+  void syncNativePlaybackLease(next);
+}
+
+async function syncNativePlaybackLease(next: PlaybackLocalState): Promise<void> {
+  const account = sessionInfoSync().mode === "account";
+  await setNativePlaybackLeaseRequired(account);
+  if (account && next.hasLease && next.state && next.deviceId && next.instanceId &&
+      next.state.activeDeviceId === next.deviceId && next.state.activeInstanceId === next.instanceId &&
+      next.state.leaseUntilMs !== null) {
+    const durationMs = Math.max(0, next.state.leaseUntilMs - next.state.serverMs - 1500);
+    await setNativePlaybackLease(next.state.userId, next.instanceId, next.state.ownerEpoch, durationMs);
+  } else {
+    await clearNativePlaybackLease();
+  }
 }
 
 export function startPlaybackCoordinator(
@@ -408,6 +422,13 @@ export function startPlaybackCoordinator(
   }
   const instance = customCoordinator ?? new MobilePlaybackCoordinator(createPlaybackAudioAdapter());
   coordinator = instance;
+  void setNativePlaybackLeaseRequired(sessionInfoSync().mode === "account");
+  setPlaybackResumeValidator(() => {
+    const state = instance.getState();
+    return sessionInfoSync().mode !== "account" ||
+      (state.phase === "connected" && state.hasLease && state.state?.activeDeviceId === state.deviceId &&
+        state.state.activeInstanceId === state.instanceId);
+  });
   setPlaybackIntentHandler((intent) => {
     void send(intent).catch(showError);
   });
@@ -417,6 +438,11 @@ export function startPlaybackCoordinator(
     for (const listener of receiptListeners) listener(receipt);
   });
   const offStart = instance.start();
+  const offLeaseExpired = subscribeAudioEvent("onLeaseExpired", () => {
+    setPlaybackAudioAllowed(false);
+    void silenceAudio().catch((error: unknown) => console.warn("[Gaan] Native lease expiry silence failed:", error));
+    void instance.getService()?.request("get").catch(() => undefined);
+  });
 
   void getPlaybackIdentity()
     .then((identity) => {
@@ -435,6 +461,10 @@ export function startPlaybackCoordinator(
     offState();
     offReceipt();
     offStart();
+    offLeaseExpired();
+    setPlaybackResumeValidator(null);
+    void clearNativePlaybackLease();
+    void setNativePlaybackLeaseRequired(false);
     if (coordinator === instance) {
       coordinator = null;
       resetPlaybackStore();

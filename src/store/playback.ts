@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import { create } from "zustand";
 import type { PlaybackDevice, PlaybackLocalState } from "../services/playbackSync/types";
+import { isFreshPlaybackDevice, PLAYBACK_PRESENCE_TIMEOUT_MS } from "../services/playbackSync/connectDevices";
 
 export interface PlaybackStore extends PlaybackLocalState {
   deviceName: string | null;
@@ -18,6 +20,22 @@ const initialState: PlaybackStore = {
 
 export const usePlayback = create<PlaybackStore>(() => initialState);
 
+export function usePlaybackPresence(): PlaybackStore {
+  const playback = usePlayback();
+  const [, setTick] = useState(0);
+  const activeId = playback.state?.activeDeviceId;
+  const activeInstance = playback.state?.activeInstanceId;
+  const active = playback.devices.find((device) => device.deviceId === activeId && device.instanceId === activeInstance);
+  const fresh = Boolean(active && isFreshPlaybackDevice(active, Date.now()));
+  useEffect(() => {
+    if (!active || !fresh) return;
+    const timer = setTimeout(() => setTick((value) => (value + 1) % 100000),
+      Math.max(1, active.lastSeenMs + PLAYBACK_PRESENCE_TIMEOUT_MS - Date.now() + 1));
+    return () => clearTimeout(timer);
+  }, [active?.deviceId, active?.instanceId, active?.lastSeenMs, fresh, active]);
+  return playback;
+}
+
 export function resetPlaybackStore(): void {
   usePlayback.setState(initialState);
 }
@@ -35,13 +53,15 @@ export function isRemotePlayback(local: PlaybackLocalState): boolean {
 export function activePlaybackDevice(local: PlaybackLocalState): PlaybackDevice | null {
   const activeId = local.state?.activeDeviceId;
   if (!activeId) return null;
+  const now = Date.now();
   return (
     local.devices.find(
       (d) =>
         d.deviceId === activeId &&
-        (!local.state?.activeInstanceId || d.instanceId === local.state.activeInstanceId)
+        (!local.state?.activeInstanceId || d.instanceId === local.state.activeInstanceId) &&
+        isFreshPlaybackDevice(d, now)
     ) ??
-    local.devices.find((d) => d.deviceId === activeId) ??
+    local.devices.find((d) => d.deviceId === activeId && isFreshPlaybackDevice(d, now)) ??
     null
   );
 }
@@ -54,7 +74,8 @@ export function remoteDeviceLabel(local: PlaybackLocalState): string | null {
 }
 
 export function onlinePlaybackDeviceCount(local: PlaybackLocalState): number {
-  return local.devices.filter((d) => d.online).length;
+  const now = Date.now();
+  return local.devices.filter((d) => isFreshPlaybackDevice(d, now)).length;
 }
 
 export function isPlaybackDisconnected(local: PlaybackLocalState, accountMode: boolean): boolean {

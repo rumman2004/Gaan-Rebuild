@@ -1,4 +1,5 @@
 import { isNewerSequence, positionAt } from "./math";
+import { PLAYBACK_AUDIO_STOP_TIMEOUT_MS } from "./types";
 import type {
   PlaybackAction, PlaybackAudioAdapter, PlaybackCommandReceipt, PlaybackEvent, PlaybackLocalState,
   PlaybackRequestTransport, PlaybackResponse, PlaybackSnapshot, PlaybackState,
@@ -6,6 +7,8 @@ import type {
 import { assertQueuePage, assertResponse } from "./validation";
 
 export function playbackError(error: unknown): string {
+  if (typeof error === "object" && error !== null && "code" in error &&
+      typeof error.code === "string" && /^PLAYBACK_[A-Z0-9_]+$/.test(error.code)) return error.code;
   const message = error instanceof Error ? error.message : String(error);
   return /PLAYBACK_[A-Z0-9_]+/.exec(message)?.[0] ?? "PLAYBACK_CONNECTION_FAILED";
 }
@@ -29,6 +32,9 @@ export class PlaybackSyncService {
   private generation = 0;
   private applying: Promise<void> = Promise.resolve();
   private refreshTask: Promise<void> | null = null;
+  private silenceTask: Promise<void> | null = null;
+  private audioFence = 0;
+  private stopFailed = false;
   private leaseDeadline = 0;
   private leaseTimer: ReturnType<typeof setTimeout> | null = null;
   private renewTimer: ReturnType<typeof setTimeout> | null = null;
@@ -71,65 +77,95 @@ export class PlaybackSyncService {
     if (generation !== this.generation || !this.current.deviceId) throw new Error("PLAYBACK_SESSION_CHANGED");
   }
 
-  private silence(): void {
+  private silence(): Promise<void> {
+    this.audioFence += 1;
     if (this.leaseTimer) this.time.cancel(this.leaseTimer);
     if (this.renewTimer) this.time.cancel(this.renewTimer);
     this.leaseTimer = this.renewTimer = null;
     this.leaseDeadline = 0;
-    this.audio.silence();
     this.emit({ hasLease: false });
+    if (this.silenceTask) return this.silenceTask;
+    let timer: ReturnType<typeof setTimeout>;
+    const task = new Promise<void>((resolve, reject) => {
+      timer = this.time.schedule(() => reject(Object.assign(new Error("PLAYBACK_AUDIO_TIMEOUT"), {
+        code: "PLAYBACK_AUDIO_TIMEOUT",
+      })), PLAYBACK_AUDIO_STOP_TIMEOUT_MS);
+      const failed = (error: unknown): void => reject(playbackError(error) === "PLAYBACK_CONNECTION_FAILED"
+        ? Object.assign(new Error("PLAYBACK_AUDIO_FAILED", { cause: error }), { code: "PLAYBACK_AUDIO_FAILED" }) : error);
+      try { this.audio.silence().then(resolve, failed); } catch (error) { failed(error); }
+    });
+    this.silenceTask = task;
+    void task.then(() => {
+      this.time.cancel(timer);
+      this.stopFailed = false;
+      if (this.silenceTask === task) this.silenceTask = null;
+    }, () => {
+      this.time.cancel(timer);
+      this.stopFailed = true;
+      // Retain the rejected barrier: late native completion cannot restore ownership.
+    });
+    return task;
   }
 
-  private fail(error: unknown, generation: number): void {
+  private async fail(error: unknown, generation: number): Promise<void> {
     if (generation !== this.generation) return;
-    this.silence();
-    const code = playbackError(error);
+    let code = playbackError(error);
+    try { await this.silence(); } catch (stopError) { code = playbackError(stopError); }
+    if (generation !== this.generation) return;
     this.emit({ phase: code === "PLAYBACK_CONNECTION_FAILED" ? "reconnecting" : "error", error: code });
   }
 
   async start(deviceId: string, instanceId: string, name: string, platform: string, appVersion: string): Promise<void> {
-    this.stop();
+    const stopped = this.stop();
     const generation = this.generation;
+    await stopped;
+    if (generation !== this.generation) throw new Error("PLAYBACK_SESSION_CHANGED");
     this.emit({ phase: "connecting", deviceId, instanceId });
     this.eventOff = this.transport.onEvent((event) => this.onEvent(event, generation));
     await this.request("register", { name, type: "desktop", platform, appVersion });
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     this.generation += 1;
     this.eventOff?.();
     this.eventOff = null;
-    this.silence();
+    const stopped = this.silence();
     this.queueCache = null;
     this.applied.clear();
     this.refreshTask = null;
     this.applying = Promise.resolve();
     this.serverClock = { serverMs: 0, receivedAt: 0, roundTrip: Infinity };
     this.emit({ phase: "signed-out", deviceId: null, instanceId: null, devices: [], state: null, error: null });
+    try { await stopped; } catch (error) {
+      this.emit({ phase: "error", error: playbackError(error) });
+      throw error;
+    }
   }
 
-  private async call(action: PlaybackAction, payload: Record<string, unknown>, generation: number): Promise<PlaybackResponse> {
+  private async call(action: PlaybackAction, payload: Record<string, unknown>, generation: number, reportReceipts = true): Promise<PlaybackResponse> {
+    if (action === "lease" && this.silenceTask) await this.silenceTask;
     this.valid(generation);
+    const fence = this.audioFence;
     const sentAt = this.time.now();
     const raw = await this.transport.request(action, payload, globalThis.crypto.randomUUID());
     this.valid(generation);
     const response = assertResponse(raw);
-    for (const receipt of [...response.commands, ...(response.command ? [response.command] : [])]) this.emitReceipt(receipt);
+    if (reportReceipts) for (const receipt of [...response.commands, ...(response.command ? [response.command] : [])]) this.emitReceipt(receipt);
     const receivedAt = this.time.now();
     const roundTrip = receivedAt - sentAt;
     if (roundTrip < this.serverClock.roundTrip) this.serverClock = { serverMs: response.serverMs + roundTrip / 2, receivedAt, roundTrip };
     if (action === "lease") {
+      if (fence !== this.audioFence) throw new Error("PLAYBACK_LEASE_EXPIRED");
       const state = response.state;
       if (!this.isLocal(state) || state.leaseUntilMs === null || state.ownerEpoch !== this.current.state?.ownerEpoch ||
           (this.current.state && isNewerSequence(this.current.state, state))) throw new Error("PLAYBACK_STALE_STATE");
       // Start at send time: charge the entire round trip and a safety margin.
-      const deadline = sentAt + state.leaseUntilMs - response.serverMs - 1500;
+      const deadline = sentAt + state.leaseUntilMs - response.serverMs - PLAYBACK_AUDIO_STOP_TIMEOUT_MS;
       if (deadline <= receivedAt) throw new Error("PLAYBACK_LEASE_EXPIRED");
       if (this.leaseTimer) this.time.cancel(this.leaseTimer);
       this.leaseDeadline = deadline;
       this.leaseTimer = this.time.schedule(() => {
-        this.silence();
-        this.emit({ phase: "reconnecting", error: "PLAYBACK_LEASE_EXPIRED" });
+        void this.fail(new Error("PLAYBACK_LEASE_EXPIRED"), generation);
       }, deadline - receivedAt);
       this.emit({ hasLease: true });
       this.scheduleRenewal(generation);
@@ -149,17 +185,20 @@ export class PlaybackSyncService {
   async request(action: PlaybackAction, payload: Record<string, unknown> = {}): Promise<PlaybackResponse> {
     const generation = this.generation;
     try {
-      const response = await this.call(action, payload, generation);
+      const response = await this.call(action, payload, generation, false);
       await this.enqueue(response, generation);
+      for (const receipt of [...response.commands, ...(response.command ? [response.command] : [])]) this.emitReceipt(receipt);
       return response;
     } catch (error) {
-      if (playbackError(error) !== "PLAYBACK_LEASE_BLOCKED") this.fail(error, generation);
+      if (playbackError(error) !== "PLAYBACK_LEASE_BLOCKED") await this.fail(error, generation);
       throw error;
     }
   }
 
-  claim(snapshot = this.audio.snapshot()): Promise<PlaybackResponse> {
-    this.silence();
+  async claim(snapshot = this.audio.snapshot()): Promise<PlaybackResponse> {
+    const generation = this.generation;
+    try { await this.silence(); } catch (error) { await this.fail(error, generation); throw error; }
+    this.valid(generation);
     this.queueCache = null;
     return this.request("claim", { snapshot });
   }
@@ -172,15 +211,18 @@ export class PlaybackSyncService {
   }
 
   private isLocal(state: PlaybackState): boolean {
-    return state.activeDeviceId === this.current.deviceId && state.activeInstanceId === this.current.instanceId;
+    return !this.stopFailed && state.activeDeviceId === this.current.deviceId && state.activeInstanceId === this.current.instanceId;
   }
 
   private onEvent(event: PlaybackEvent, generation: number): void {
     if (generation !== this.generation) return;
-    if (event.event === "command") this.emitReceipt(event.payload);
+    if (event.event === "command" && !(event.payload.action === "transfer" && event.payload.status !== "pending" &&
+        this.current.state && this.isLocal(this.current.state) && event.payload.targetDeviceId !== this.current.deviceId)) {
+      this.emitReceipt(event.payload);
+    }
     if (event.event === "connection" && event.payload.phase !== "connected") {
-      this.silence();
       this.emit({ phase: event.payload.phase, error: event.payload.error });
+      void this.fail(new Error(event.payload.error ?? "PLAYBACK_CONNECTION_FAILED"), generation);
       return;
     }
     if (event.event === "command" && event.payload.status === "failed") this.emit({ error: event.payload.errorCode ?? "PLAYBACK_EXECUTION_FAILED" });
@@ -230,49 +272,61 @@ export class PlaybackSyncService {
     if (this.current.state && isNewerSequence(this.current.state, response.state)) return;
     const previous = this.current.state;
     const lostOwner = previous && this.isLocal(previous) && (!this.isLocal(response.state) || previous.ownerEpoch !== response.state.ownerEpoch);
-    if (lostOwner) {
-      this.silence();
-      this.emit({ state: response.state });
-      try {
-        const stopped = await this.call("stop_ack", { epoch: previous.ownerEpoch }, generation);
-        if (!isNewerSequence(response.state, stopped.state)) response = stopped;
-      } catch (error) {
-        if (playbackError(error) !== "PLAYBACK_NOT_OWNER") throw error;
-      }
-    }
-    let state = response.state;
-    this.emit({ state, devices: response.devices, phase: "connected", error: this.current.error });
-    if (!this.isLocal(state)) this.silence();
-    if (this.isLocal(state) && this.leaseDeadline <= this.time.now()) {
-      try {
-        response = await this.call("lease", { epoch: state.ownerEpoch }, generation);
-        state = response.state;
-        this.emit({ state, devices: response.devices });
-      } catch (error) {
-        if (playbackError(error) !== "PLAYBACK_LEASE_BLOCKED") throw error;
-        this.silence();
-      }
-    }
-    const snapshot = await this.snapshotFor(state, generation);
-    this.valid(generation);
     try {
-      const applied = await this.audio.applyState(state, this.current.hasLease && this.isLocal(state), snapshot);
-      this.valid(generation);
-      if (applied === false) return;
-    } catch (error) {
-      this.silence();
-      for (const receipt of [...response.commands, ...(response.command ? [response.command] : [])]) {
-        if (this.targetsCurrent(receipt)) await this.ack(receipt, "failed", generation, playbackError(error));
+      if (lostOwner) {
+        this.emit({ state: response.state, devices: response.devices });
+        await this.silence();
+        this.valid(generation);
+        try {
+          const stopped = await this.call("stop_ack", { epoch: previous.ownerEpoch }, generation);
+          if (!isNewerSequence(response.state, stopped.state)) response = stopped;
+        } catch (error) {
+          if (playbackError(error) !== "PLAYBACK_NOT_OWNER") throw error;
+        }
       }
-      throw error;
-    }
-    if (!this.current.hasLease) return;
-    const receipts = response.command ? [...response.commands, response.command] : response.commands;
-    for (const receipt of receipts) {
-      if (!this.targetsCurrent(receipt) || this.applied.has(receipt.commandId)) continue;
-      await this.ack(receipt, "applied", generation);
-      this.applied.add(receipt.commandId);
-      if (this.applied.size > 200) this.applied.delete(this.applied.values().next().value ?? "");
+      let state = response.state;
+      this.emit({ state, devices: response.devices, phase: "connected", error: this.current.error });
+      if (!this.isLocal(state) && !lostOwner) await this.silence();
+      else if (this.silenceTask) await this.silenceTask;
+      this.valid(generation);
+      if (this.isLocal(state) && this.leaseDeadline <= this.time.now()) {
+        try {
+          response = await this.call("lease", { epoch: state.ownerEpoch }, generation);
+          state = response.state;
+          this.emit({ state, devices: response.devices });
+        } catch (error) {
+          if (playbackError(error) !== "PLAYBACK_LEASE_BLOCKED") throw error;
+          await this.silence();
+        }
+      }
+      const snapshot = await this.snapshotFor(state, generation);
+      this.valid(generation);
+      const applied = await this.audio.applyState(state, this.current.hasLease && this.isLocal(state), snapshot);
+      if (this.silenceTask) await this.silenceTask;
+      this.valid(generation);
+      if (applied === false || !this.current.hasLease) return;
+      const receipts = response.command ? [...response.commands, response.command] : response.commands;
+      for (const receipt of receipts) {
+        if (!this.targetsCurrent(receipt) || this.applied.has(receipt.commandId)) continue;
+        await this.ack(receipt, "applied", generation);
+        this.applied.add(receipt.commandId);
+        if (this.applied.size > 200) this.applied.delete(this.applied.values().next().value ?? "");
+      }
+    } catch (error) {
+      let failure = error;
+      try { await this.silence(); } catch (stopError) { failure = stopError; }
+      this.valid(generation);
+      const reported = new Set<string>();
+      for (const receipt of [...response.commands, ...(response.command ? [response.command] : [])]) {
+        if (receipt.status !== "pending" || reported.has(receipt.commandId)) continue;
+        reported.add(receipt.commandId);
+        if (this.targetsCurrent(receipt)) await this.ack(receipt, "failed", generation, playbackError(failure));
+        else {
+          // Only the target may persist an ack. Report this device's stop failure locally.
+          this.emitReceipt({ ...receipt, status: "failed", errorCode: playbackError(failure), acknowledgedMs: null });
+        }
+      }
+      throw failure;
     }
   }
 
@@ -291,8 +345,11 @@ export class PlaybackSyncService {
 
   async disconnect(): Promise<void> {
     if (!this.current.deviceId) return;
-    this.silence();
-    try { await this.call("disconnect", {}, this.generation); } finally { this.stop(); }
+    const generation = this.generation;
+    try {
+      await this.silence();
+      await this.call("disconnect", {}, generation);
+    } finally { await this.stop(); }
   }
 
   publish(): Promise<PlaybackResponse> {

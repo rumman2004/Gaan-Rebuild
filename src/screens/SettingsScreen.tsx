@@ -97,7 +97,7 @@ import {
 } from "../store/settings";
 import { useSession, shownName } from "../store/session";
 import { useLibrary } from "../store/library";
-import { onlinePlaybackDeviceCount, playbackStatusSummary, usePlayback } from "../store/playback";
+import { onlinePlaybackDeviceCount, playbackStatusSummary, usePlaybackPresence } from "../store/playback";
 import { useSpotify, connectSpotifyFlow } from "../store/spotify";
 import { useUI } from "../store/ui";
 import {
@@ -496,7 +496,7 @@ const MATCH_LANGUAGE_LABEL: Record<MatchLanguage | "", string> = {
 
 function AccountPane() {
   const session = useSession();
-  const playback = usePlayback();
+  const playback = usePlaybackPresence();
   const onlineDevices = onlinePlaybackDeviceCount(playback);
   const { openDialog, toast } = useUI.getState();
   const spotifyStatus = useSpotify((st) => st.status);

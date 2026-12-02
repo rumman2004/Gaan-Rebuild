@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import android.webkit.CookieManager
 import androidx.annotation.OptIn
@@ -65,6 +66,12 @@ class GaanAudioModule : Module() {
   private var currentRate: Float = 1.0f
   private var skipSilenceEnabled: Boolean = false
   private var selectedDeviceId: String = ""
+  @Volatile private var playbackLeaseRequired = false
+  @Volatile private var playbackLeaseAccount: String? = null
+  @Volatile private var playbackLeaseInstance: String? = null
+  @Volatile private var playbackLeaseEpoch: Long = -1L
+  @Volatile private var playbackLeaseDeadlineElapsed: Long = 0L
+  private var leaseWatchdog: Runnable? = null
 
   private var dynamics: DynamicsProcessing? = null
   private var fallbackEq: Equalizer? = null
@@ -77,13 +84,18 @@ class GaanAudioModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("GaanAudio")
 
-    Events("onProgress", "onEnded", "onError", "onRemoteAction", "onFftBins", "onDeviceChange")
+    Events("onProgress", "onEnded", "onError", "onRemoteAction", "onFftBins", "onDeviceChange", "onLeaseExpired")
 
     OnCreate {
       GaanMediaBus.onRemoteAction = { action, seekTime ->
         mainHandler.post {
           val payload = if (seekTime != null) mapOf("action" to action, "seekTime" to seekTime) else mapOf("action" to action)
           sendEvent("onRemoteAction", payload)
+        }
+        GaanMediaBus.onPlaybackLeaseExpired = { epoch ->
+          mainHandler.post {
+            if (playbackLeaseRequired && playbackLeaseEpoch == epoch) expirePlaybackLease()
+          }
         }
       }
       initDecks()
@@ -93,12 +105,15 @@ class GaanAudioModule : Module() {
     OnDestroy {
       mainHandler.removeCallbacksAndMessages(null)
       unregisterDeviceWatch()
+      GaanMediaBus.onPlaybackLeaseExpired = null
+      clearPlaybackLeaseState(stopAudio = true, emitExpiry = false)
       releaseDecks()
       scope.cancel()
     }
 
     AsyncFunction("load") { deck: String, uri: String, headers: Map<String, String>, startSec: Double ->
       runOnMainSync {
+        requirePlaybackLease()
         val player = deckFor(deck) ?: initSingleDeck(deck)
         deckHeaders[deck] = headers
         val item = MediaItem.fromUri(Uri.parse(uri))
@@ -112,6 +127,7 @@ class GaanAudioModule : Module() {
 
     AsyncFunction("play") { deck: String ->
       runOnMainSync {
+        requirePlaybackLease()
         val p = deckFor(deck) ?: return@runOnMainSync
         p.playbackParameters = PlaybackParameters(currentRate, 1.0f)
         p.play()
@@ -130,6 +146,38 @@ class GaanAudioModule : Module() {
         val p = deckFor(deck) ?: return@runOnMainSync
         p.stop()
         p.clearMediaItems()
+      }
+
+      AsyncFunction("setPlaybackLeaseRequired") { required: Boolean ->
+        runOnMainSync {
+          playbackLeaseRequired = required
+          if (!required) clearPlaybackLeaseState(stopAudio = false, emitExpiry = false)
+        }
+      }
+
+      AsyncFunction("setPlaybackLease") { accountId: String, instanceId: String, ownerEpoch: Double, durationMs: Double ->
+        runOnMainSync {
+          val epoch = ownerEpoch.toLong()
+          if (ownerEpoch != epoch.toDouble() || epoch < 0L) throw IllegalArgumentException("PLAYBACK_INVALID_LEASE")
+          if (playbackLeaseAccount != null && playbackLeaseAccount != accountId) {
+            playbackLeaseEpoch = -1L
+            playbackLeaseInstance = null
+          }
+          if (epoch < playbackLeaseEpoch) throw IllegalStateException("PLAYBACK_STALE_STATE")
+          playbackLeaseRequired = true
+          playbackLeaseAccount = accountId
+          playbackLeaseInstance = instanceId
+          playbackLeaseEpoch = epoch
+          playbackLeaseDeadlineElapsed = SystemClock.elapsedRealtime() + durationMs.toLong().coerceAtLeast(0L)
+          GaanMediaBus.playbackLeaseEpoch = epoch
+          GaanMediaBus.playbackLeaseDeadlineElapsed = playbackLeaseDeadlineElapsed
+          armLeaseWatchdog()
+          GaanMediaBus.service?.schedulePlaybackLeaseExpiry(playbackLeaseDeadlineElapsed, epoch)
+        }
+      }
+
+      AsyncFunction("clearPlaybackLease") {
+        runOnMainSync { clearPlaybackLeaseState(stopAudio = true, emitExpiry = false) }
       }
     }
 
@@ -394,6 +442,48 @@ class GaanAudioModule : Module() {
       "onProgress",
       mapOf("deck" to deck, "position" to pos, "duration" to dur, "playing" to player.isPlaying)
     )
+  }
+
+  private fun requirePlaybackLease() {
+    if (!playbackLeaseRequired) return
+    if (playbackLeaseAccount == null || playbackLeaseInstance == null ||
+      playbackLeaseDeadlineElapsed <= SystemClock.elapsedRealtime()) {
+      expirePlaybackLease()
+      throw IllegalStateException("PLAYBACK_LEASE_EXPIRED")
+    }
+  }
+
+  private fun armLeaseWatchdog() {
+    leaseWatchdog?.let { mainHandler.removeCallbacks(it) }
+    val deadline = playbackLeaseDeadlineElapsed
+    val task = Runnable {
+      if (playbackLeaseRequired && playbackLeaseDeadlineElapsed == deadline && deadline <= SystemClock.elapsedRealtime()) {
+        expirePlaybackLease()
+      }
+    }
+    leaseWatchdog = task
+    mainHandler.postDelayed(task, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+  }
+
+  private fun clearPlaybackLeaseState(stopAudio: Boolean, emitExpiry: Boolean) {
+    leaseWatchdog?.let { mainHandler.removeCallbacks(it) }
+    leaseWatchdog = null
+    playbackLeaseAccount = null
+    playbackLeaseInstance = null
+    playbackLeaseDeadlineElapsed = 0L
+    GaanMediaBus.playbackLeaseDeadlineElapsed = 0L
+    GaanMediaBus.service?.clearPlaybackLeaseExpiry()
+    if (stopAudio) {
+      playerA?.stop(); playerA?.clearMediaItems()
+      playerB?.stop(); playerB?.clearMediaItems()
+      GaanMediaBus.playing = false
+      GaanMediaBus.service?.refreshNotification()
+    }
+    if (emitExpiry) sendEvent("onLeaseExpired", mapOf("ownerEpoch" to playbackLeaseEpoch))
+  }
+
+  private fun expirePlaybackLease() {
+    clearPlaybackLeaseState(stopAudio = true, emitExpiry = true)
   }
 
   private fun startProgressLoop() {

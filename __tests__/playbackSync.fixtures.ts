@@ -49,7 +49,7 @@ export function audioAdapter() {
     snapshot: jest.fn(() => snapshot()),
     publishSnapshot: jest.fn(() => snapshot()),
     applyState: jest.fn<ReturnType<PlaybackAudioAdapter["applyState"]>, Parameters<PlaybackAudioAdapter["applyState"]>>(() => undefined),
-    silence: jest.fn(),
+    silence: jest.fn(async () => {}),
   } satisfies PlaybackAudioAdapter;
 }
 

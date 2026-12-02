@@ -40,7 +40,7 @@ import {
   isPlaybackDisconnected,
   playbackStatusSummary,
   remoteDeviceLabel,
-  usePlayback,
+  usePlaybackPresence,
 } from "../store/playback";
 import { shownTrack, usePlayer } from "../store/player";
 import { useSession } from "../store/session";
@@ -137,10 +137,11 @@ export function NowPlayingModal() {
   const hideVolumeBar = useSettings((s) => s.hideVolumeBar);
   const canvas = useCanvas(shown ?? null);
   const accountMode = useSession((s) => s.mode === "account");
-  const remoteLabel = usePlayback(remoteDeviceLabel);
-  const disconnected = usePlayback((s) => isPlaybackDisconnected(s, accountMode));
-  const statusSummary = usePlayback(playbackStatusSummary);
-  const playbackErrorCode = usePlayback((s) => s.error);
+  const playback = usePlaybackPresence();
+  const remoteLabel = remoteDeviceLabel(playback);
+  const disconnected = isPlaybackDisconnected(playback, accountMode);
+  const statusSummary = playbackStatusSummary(playback);
+  const playbackErrorCode = playback.error;
 
   const menuOpen = useUI((s) => !!(s.contextMenu || s.dialog || s.playlistPickerTracks));
   const [mode, setMode] = useState<"art" | "lyrics" | "queue">("art");

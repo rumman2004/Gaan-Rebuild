@@ -40,6 +40,10 @@ async function flushMicrotasks(): Promise<void> {
   await jest.advanceTimersByTimeAsync(0);
 }
 
+afterAll(() => {
+  jest.clearAllTimers();
+});
+
 describe("Phase 3 & 4 audio gating, active player routing, and remote progress", () => {
   beforeEach(() => {
     jest.useFakeTimers();

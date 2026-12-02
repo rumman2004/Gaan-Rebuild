@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { usePlayer } from "../../store/player";
-import { isRemotePlayback, usePlayback } from "../../store/playback";
+import { isRemotePlayback, usePlaybackPresence } from "../../store/playback";
 import { positionAt } from "./math";
 import type { PlaybackState } from "./types";
 
@@ -22,7 +22,7 @@ export function projectedRemotePositionSec(
 export function useDisplayedPlaybackPosition(): number {
   const localPosition = usePlayer((s) => s.position);
   const localDuration = usePlayer((s) => s.duration);
-  const playback = usePlayback();
+  const playback = usePlaybackPresence();
   const remote = isRemotePlayback(playback);
   const remoteState = playback.state;
 

@@ -118,12 +118,19 @@ export interface PlaybackRequestTransport {
   onEvent(listener: (event: PlaybackEvent) => void): () => void;
 }
 
+export const PLAYBACK_AUDIO_STOP_TIMEOUT_MS = 1500;
+
 export interface PlaybackAudioAdapter {
   snapshot(): PlaybackSnapshot;
   /** Apply authoritative state to local player data; must not resolve remote audio. */
   applyState(state: PlaybackState, audible: boolean, snapshot: PlaybackSnapshot): Promise<void | false> | void | false;
-  /** Hard-stop both decks and invalidate delayed playback work. */
-  silence(): void;
+  /**
+   * Fence delayed playback immediately. Resolve only after every output is paused
+   * and released/muted, so no further audio can be emitted until a fresh applyState.
+   * Share overlapping stops. Reject with code PLAYBACK_AUDIO_TIMEOUT if stop is not
+   * confirmed within 1500 ms (the lease safety margin, including native dispatch).
+   */
+  silence(): Promise<void>;
   /** Run after a state/command response has been applied to the active player. */
   publishSnapshot(): PlaybackSnapshot;
 }

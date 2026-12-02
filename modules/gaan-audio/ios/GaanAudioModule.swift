@@ -68,6 +68,13 @@ public class GaanAudioModule: Module {
   private var lastArtworkUrl: String?
   private var cachedArtwork: UIImage?
   private let eqContext = GaanEqTapContext()
+  private let leaseQueue = DispatchQueue(label: "com.gaan.audio.playback-lease")
+  private var leaseTimer: DispatchSourceTimer?
+  private var playbackLeaseRequired = false
+  private var playbackLeaseAccount: String?
+  private var playbackLeaseInstance: String?
+  private var playbackLeaseEpoch: Int64 = -1
+  private var playbackLeaseDeadline: TimeInterval = 0
 
   public required init(appContext: AppContext) {
     super.init(appContext: appContext)
@@ -76,7 +83,7 @@ public class GaanAudioModule: Module {
   public func definition() -> ModuleDefinition {
     Name("GaanAudio")
 
-    Events("onProgress", "onEnded", "onError", "onRemoteAction", "onFftBins", "onDeviceChange")
+    Events("onProgress", "onEnded", "onError", "onRemoteAction", "onFftBins", "onDeviceChange", "onLeaseExpired")
 
     OnCreate {
       self.configureAudioSession()
@@ -93,17 +100,28 @@ public class GaanAudioModule: Module {
       self.cleanup()
     }
 
-    AsyncFunction("load") { (deck: String, uri: String, headers: [String: String], startSec: Double) in
-      DispatchQueue.main.async {
-        self.loadDeck(deck: deck, uriStr: uri, headers: headers, startSec: startSec)
+    AsyncFunction("load") { (deck: String, uri: String, headers: [String: String], startSec: Double) async throws in
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        DispatchQueue.main.async {
+          do {
+            try self.requirePlaybackLease()
+            self.loadDeck(deck: deck, uriStr: uri, headers: headers, startSec: startSec)
+            continuation.resume()
+          } catch { continuation.resume(throwing: error) }
+        }
       }
     }
 
-    AsyncFunction("play") { (deck: String) in
-      DispatchQueue.main.async {
-        self.deckPlaying[deck] = true
-        let player = self.playerFor(deck)
-        player?.playImmediately(atRate: self.currentRate)
+    AsyncFunction("play") { (deck: String) async throws in
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        DispatchQueue.main.async {
+          do {
+            try self.requirePlaybackLease()
+            self.deckPlaying[deck] = true
+            self.playerFor(deck)?.playImmediately(atRate: self.currentRate)
+            continuation.resume()
+          } catch { continuation.resume(throwing: error) }
+        }
       }
     }
 
@@ -114,10 +132,28 @@ public class GaanAudioModule: Module {
       }
     }
 
-    AsyncFunction("stop") { (deck: String) in
-      DispatchQueue.main.async {
-        self.deckPlaying[deck] = false
-        self.teardownDeck(deck)
+    AsyncFunction("stop") { (deck: String) async in
+      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        DispatchQueue.main.async {
+          self.deckPlaying[deck] = false
+          self.teardownDeck(deck)
+          continuation.resume()
+        }
+      }
+
+      AsyncFunction("setPlaybackLeaseRequired") { (required: Bool) in
+        self.leaseQueue.sync {
+          self.playbackLeaseRequired = required
+          if !required { self.clearLeaseLocked() }
+        }
+      }
+
+      AsyncFunction("setPlaybackLease") { (accountId: String, instanceId: String, ownerEpoch: Double, durationMs: Double) throws in
+        try self.setPlaybackLease(accountId: accountId, instanceId: instanceId, ownerEpoch: ownerEpoch, durationMs: durationMs)
+      }
+
+      AsyncFunction("clearPlaybackLease") {
+        self.clearPlaybackLease(stopAudio: true, emitExpiry: false)
       }
     }
 
@@ -242,6 +278,98 @@ public class GaanAudioModule: Module {
       try session.setCategory(.playback, mode: .default, options: [.allowAirPlay, .allowBluetoothA2DP])
       try session.setActive(true)
     } catch {}
+  }
+
+  private func monotonicNow() -> TimeInterval {
+    ProcessInfo.processInfo.systemUptime
+  }
+
+  private func requirePlaybackLease() throws {
+    let valid = leaseQueue.sync {
+      !playbackLeaseRequired || (playbackLeaseAccount != nil && playbackLeaseInstance != nil && playbackLeaseDeadline > monotonicNow())
+    }
+    if !valid {
+      expirePlaybackLease()
+      throw NSError(domain: "GaanAudio", code: 1, userInfo: [NSLocalizedDescriptionKey: "PLAYBACK_LEASE_EXPIRED"])
+    }
+  }
+
+  private func setPlaybackLease(accountId: String, instanceId: String, ownerEpoch: Double, durationMs: Double) throws {
+    guard ownerEpoch.isFinite, ownerEpoch >= 0, ownerEpoch.rounded() == ownerEpoch else {
+      throw NSError(domain: "GaanAudio", code: 2, userInfo: [NSLocalizedDescriptionKey: "PLAYBACK_INVALID_LEASE"])
+    }
+    let epoch = Int64(ownerEpoch)
+    let accepted = leaseQueue.sync { () -> Bool in
+      if let account = playbackLeaseAccount, account != accountId {
+        playbackLeaseEpoch = -1
+        playbackLeaseInstance = nil
+      }
+      if epoch < playbackLeaseEpoch {
+        return false
+      }
+      playbackLeaseRequired = true
+      playbackLeaseAccount = accountId
+      playbackLeaseInstance = instanceId
+      playbackLeaseEpoch = epoch
+      playbackLeaseDeadline = monotonicNow() + max(0, durationMs) / 1000
+      armLeaseTimerLocked()
+      return true
+    }
+    guard accepted else { throw NSError(domain: "GaanAudio", code: 3, userInfo: [NSLocalizedDescriptionKey: "PLAYBACK_STALE_STATE"]) }
+  }
+
+  private func armLeaseTimerLocked() {
+    leaseTimer?.setEventHandler {}
+    leaseTimer?.cancel()
+    let timer = DispatchSource.makeTimerSource(queue: leaseQueue)
+    let deadline = playbackLeaseDeadline
+    timer.schedule(deadline: .now() + max(0.001, deadline - monotonicNow()))
+    timer.setEventHandler { [weak self] in
+      guard let self else { return }
+      let expired = self.playbackLeaseDeadline == deadline && self.playbackLeaseRequired && self.playbackLeaseDeadline <= self.monotonicNow()
+      if expired {
+        let epoch = self.playbackLeaseEpoch
+        self.clearLeaseLocked()
+        self.finishLeaseExpiry(epoch)
+      }
+    }
+    leaseTimer = timer
+    timer.resume()
+  }
+
+  private func clearLeaseLocked() {
+    leaseTimer?.cancel()
+    leaseTimer = nil
+    playbackLeaseAccount = nil
+    playbackLeaseInstance = nil
+    playbackLeaseDeadline = 0
+  }
+
+  private func clearPlaybackLease(stopAudio: Bool, emitExpiry: Bool) {
+    let epoch = leaseQueue.sync { () -> Int64 in
+      let value = playbackLeaseEpoch
+      clearLeaseLocked()
+      return value
+    }
+    finishLeaseExpiry(epoch, stopAudio: stopAudio, emitExpiry: emitExpiry)
+  }
+
+  private func expirePlaybackLease() {
+    clearPlaybackLease(stopAudio: true, emitExpiry: true)
+  }
+
+  private func finishLeaseExpiry(_ epoch: Int64, stopAudio: Bool = true, emitExpiry: Bool = true) {
+    if stopAudio {
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.teardownDeck("A")
+        self.teardownDeck("B")
+        self.updateNowPlayingInfo(meta: nil, playing: false, position: 0)
+      }
+    }
+    if emitExpiry {
+      DispatchQueue.main.async { [weak self] in self?.sendEvent("onLeaseExpired", ["ownerEpoch": epoch]) }
+    }
   }
 
   private func urlFromString(_ s: String) -> URL? {
@@ -414,7 +542,7 @@ public class GaanAudioModule: Module {
         } else if let optRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt {
           let opts = AVAudioSession.InterruptionOptions(rawValue: optRaw)
           if opts.contains(.shouldResume) {
-            self?.sendEvent("onRemoteAction", ["action": "play"])
+            self?.sendEvent("onRemoteAction", ["action": "resumeRequested"])
           }
         }
       }

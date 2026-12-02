@@ -18,7 +18,7 @@ describe("portable playback service with simulated transport", () => {
     audio = audioAdapter();
     service = new PlaybackSyncService(transport, audio, testClock);
   });
-  afterEach(() => { service.stop(); jest.useRealTimers(); });
+  afterEach(async () => { await service.stop().catch(() => undefined); jest.useRealTimers(); });
 
   async function start() { await service.start(DEVICE, INSTANCE, "This phone", "android", "1.1.2"); }
 
@@ -69,12 +69,39 @@ describe("portable playback service with simulated transport", () => {
     await start();
     transport.value = response(state({ ownerEpoch: 2, seq: 2 }));
     const order: string[] = [];
-    audio.silence.mockImplementation(() => { order.push("silence"); });
+    audio.silence.mockImplementation(async () => { order.push("silence"); });
     const original = transport.request.bind(transport);
     jest.spyOn(transport, "request").mockImplementation(async (...args) => { order.push(args[0]); return original(...args); });
     await service.request("get");
     expect(order.indexOf("silence")).toBeLessThan(order.indexOf("stop_ack"));
     expect(audio.applyState).toHaveBeenLastCalledWith(expect.anything(), false, expect.anything());
+  });
+
+  test("does not send stop_ack until both native decks confirm silence", async () => {
+    transport.value = response(state({ activeDeviceId: DEVICE, activeInstanceId: INSTANCE }));
+    await start();
+    let nativeStopped!: () => void;
+    audio.silence.mockImplementationOnce(() => new Promise<void>((resolve) => { nativeStopped = resolve; }));
+    transport.value = response(state({ ownerEpoch: 2, seq: 2 }));
+    const transition = service.request("get");
+    await jest.advanceTimersByTimeAsync(0);
+    expect(transport.calls.some((call) => call.action === "stop_ack")).toBe(false);
+    nativeStopped();
+    await transition;
+    expect(transport.calls.some((call) => call.action === "stop_ack")).toBe(true);
+  });
+
+  test("does not acknowledge stop when the native silence barrier times out", async () => {
+    transport.value = response(state({ activeDeviceId: DEVICE, activeInstanceId: INSTANCE }));
+    await start();
+    audio.silence.mockImplementationOnce(() => new Promise<void>((resolve) => { setTimeout(resolve, 10000); }));
+    transport.value = response(state({ ownerEpoch: 2, seq: 2 }));
+    const transition = service.request("get").then(() => null, (error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(1500);
+    const error = await transition;
+    expect(error).toEqual(expect.objectContaining({ message: "PLAYBACK_AUDIO_TIMEOUT", code: "PLAYBACK_AUDIO_TIMEOUT" }));
+    expect(transport.calls.some((call) => call.action === "stop_ack")).toBe(false);
+    expect(service.getState()).toMatchObject({ hasLease: false, phase: "error", error: "PLAYBACK_AUDIO_TIMEOUT" });
   });
 
   test("rejects command receipts that embed a payload", () => {
@@ -85,7 +112,7 @@ describe("portable playback service with simulated transport", () => {
   test("stale or offline owners cannot remain active or selectable in the picker", async () => {
     await start();
     const local = service.getState();
-    const list = connectDeviceList(local, Date.now() + 20000);
+    const list = connectDeviceList(local, Date.now() + 20001);
     expect(list.map((device) => device.deviceId)).toEqual([DEVICE]);
     expect(list[0]).toMatchObject({ active: false, selectable: false, status: "Offline" });
     const offline = { ...local, devices: local.devices.map((device) => ({ ...device, online: false })) };
