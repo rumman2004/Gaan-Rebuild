@@ -3,6 +3,7 @@ import { SYNCED_STORES } from "./config";
 import { artworkUrlOk } from "./artwork";
 import { eqGainsOk, eqPresetsOk, matchLanguageOk } from "./backupTransfer";
 import { DEVICE_SETTINGS_FIELDS } from "./syncMerge";
+import { LEGACY_AI_KEY_FIELDS } from "./settingsPrivacy";
 import { utf8ByteLength } from "./crypto";
 
 export const MAX_CLOUD_PAYLOAD_BYTES = 8 * 1024 * 1024;
@@ -178,6 +179,11 @@ export function validateCloudPayload(name: string, payload: unknown): boolean {
     }
   } else if (name === "settings") {
     for (const [key, v] of Object.entries(state)) {
+      if (LEGACY_AI_KEY_FIELDS.some((field) => field === key)) {
+        delete state[key];
+        sanitized = true;
+        continue;
+      }
       if ((DEVICE_SETTINGS_FIELDS as readonly string[]).includes(key)) {
         delete state[key];
         sanitized = true;

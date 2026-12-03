@@ -7,6 +7,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import type { PersistStorage, StateStorage, StorageValue } from "zustand/middleware";
 import { SYNCED_STORES } from "../utils/config";
 import { sha256Bytes, utf8Encode, uuidV4 } from "../utils/crypto";
+import { stripLegacyAiKeysFromEnvelope } from "../utils/settingsPrivacy";
 import { DEVICE_SETTINGS_FIELDS } from "../utils/syncMerge";
 
 const DATA_DIR_NAME = "gaan-data";
@@ -138,6 +139,10 @@ export async function writeData(name: string, data: unknown): Promise<void> {
             if (file.exists) file.delete();
             await tmp.move(file);
           }
+          if (clean === "settings") {
+            memFallback.delete(clean);
+            await AsyncStorage.removeItem(`gaan:${clean}`);
+          }
           emitStoreWritten(clean);
           return;
         } catch {
@@ -167,6 +172,60 @@ export async function drainWrites(): Promise<void> {
   }
 }
 
+let legacyAiSettingsScrub: Promise<void> | null = null;
+export function scrubLegacyAiSettingsCopies(): Promise<void> {
+  if (legacyAiSettingsScrub) return legacyAiSettingsScrub;
+  legacyAiSettingsScrub = (async () => {
+    await drainWrites();
+    const dataDir = getDataDir();
+    const scrubCopy = (value: unknown): { value: unknown; changed: boolean } => {
+      const clean = stripLegacyAiKeysFromEnvelope(value);
+      return { value: clean, changed: JSON.stringify(clean) !== JSON.stringify(value) };
+    };
+
+    if (dataDir) {
+      const settingsFile = new File(dataDir, "settings.json");
+      if (settingsFile.exists) {
+        const current = JSON.parse(await settingsFile.text());
+        const clean = scrubCopy(current);
+        if (clean.changed) await writeData("settings", clean.value);
+      }
+
+      const backups = new Directory(dataDir, "backups");
+      if (backups.exists) {
+        for (const entry of backups.list()) {
+          if (!(entry instanceof File) || !entry.name.startsWith("settings.") || !entry.name.endsWith(".json")) continue;
+          try {
+            const current = JSON.parse(await entry.text());
+            const clean = scrubCopy(current);
+            if (clean.changed) await entry.write(JSON.stringify(clean.value));
+          } catch (error) {
+            console.warn("[GAAN] Could not scrub a legacy settings backup:", error);
+          }
+        }
+      }
+    }
+
+    const asyncRaw = await AsyncStorage.getItem("gaan:settings");
+    if (asyncRaw) {
+      const current: unknown = JSON.parse(asyncRaw);
+      const clean = scrubCopy(current);
+      if (clean.changed) await AsyncStorage.setItem("gaan:settings", JSON.stringify(clean.value));
+    }
+
+    const fallbackRaw = memFallback.get("settings");
+    if (fallbackRaw) {
+      const current: unknown = JSON.parse(fallbackRaw);
+      const clean = scrubCopy(current);
+      if (clean.changed) memFallback.set("settings", JSON.stringify(clean.value));
+    }
+  })().catch((error: unknown) => {
+    legacyAiSettingsScrub = null;
+    throw error;
+  });
+  return legacyAiSettingsScrub;
+}
+
 export function getBackupsDir(): Directory | null {
   const dir = getDataDir();
   if (!dir) return null;
@@ -180,7 +239,8 @@ export function writeSyncLossBackup(name: string, data: unknown): void {
     const dir = getBackupsDir();
     if (!dir || data == null) return;
     const f = new File(dir, `${safeName(name)}.${Date.now()}.json`);
-    f.writeSync(JSON.stringify(data));
+    const snapshot = name === "settings" ? stripLegacyAiKeysFromEnvelope(data) : data;
+    f.writeSync(JSON.stringify(snapshot));
   } catch {
     /* best effort */
   }
@@ -290,6 +350,7 @@ export function newDeviceId(): string {
 
 export const storage: StateStorage = {
   getItem: async (name) => {
+    if (name === "settings") await scrubLegacyAiSettingsCopies();
     const v = await readData(name);
     return v == null ? null : JSON.stringify(v);
   },

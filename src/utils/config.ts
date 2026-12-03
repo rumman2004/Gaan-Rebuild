@@ -12,37 +12,13 @@ export const SUPABASE_ANON_KEY =
   (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || process.env.GAAN_SUPABASE_KEY : "") ||
   "";
 
-export const DEFAULT_GEMINI_KEY =
-  extra.geminiApiKey ||
-  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY : "") ||
-  "";
-export const DEFAULT_GROQ_KEY =
-  extra.groqApiKey ||
-  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_GROQ_API_KEY || process.env.GROQ_API_KEY : "") ||
-  "";
-export const DEFAULT_NVIDIA_KEY =
-  extra.nvidiaApiKey ||
-  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_NVIDIA_API_KEY || process.env.NVIDIA_API_KEY : "") ||
-  "";
 export const DEFAULT_NVIDIA_MODEL =
   extra.nvidiaModel ||
   (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_NVIDIA_MODEL || process.env.NVIDIA_MODEL : "") ||
   "";
-export const DEFAULT_OPENROUTER_KEY =
-  extra.openrouterApiKey ||
-  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY : "") ||
-  "";
 export const DEFAULT_OPENROUTER_MODEL =
   extra.openrouterModel ||
   (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_OPENROUTER_MODEL || process.env.OPENROUTER_MODEL : "") ||
-  "";
-export const DEFAULT_COHERE_KEY =
-  extra.cohereApiKey ||
-  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_COHERE_API_KEY || process.env.COHERE_API_KEY : "") ||
-  "";
-export const DEFAULT_OPENAI_KEY =
-  extra.openaiApiKey ||
-  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_OPENAI_API_KEY || process.env.OPENAI_API_KEY : "") ||
   "";
 export const DEFAULT_OPENAI_BASE_URL =
   extra.openaiBaseUrl ||

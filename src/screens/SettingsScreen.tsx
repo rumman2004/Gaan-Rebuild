@@ -12,7 +12,6 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
-  ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -34,7 +33,6 @@ import {
   AppWindow,
   AudioLines,
   BarChart3,
-  Bot,
   Check,
   ChevronDown,
   ChevronRight,
@@ -85,7 +83,6 @@ import {
   VolumeX,
   Wifi,
   X,
-  Zap,
 } from "lucide-react-native";
 import { RADII, TOUCH_TARGET_MIN, useDynamicTheme, useTheme } from "../theme";
 import {
@@ -121,8 +118,6 @@ import { getLocalLibrary, pickAndAddFolder, scanLibrary } from "../services/loca
 import {
   NVIDIA_FREE_MODELS,
   OPENROUTER_FREE_MODELS,
-  testAiKey,
-  type SupportedAiProvider,
 } from "../services/aiRecs";
 import { curateHomePicks } from "../services/aiHomeCurator";
 import { wallCovers } from "../utils/collection";
@@ -907,92 +902,11 @@ function PlaybackPane() {
   );
 }
 
-function APIKeyRow({
-  icon: Icon,
-  title,
-  note,
-  value,
-  placeholder,
-  onChangeText,
-  onTest,
-  testing,
-}: {
-  icon: Glyph;
-  title: string;
-  note: string;
-  value: string;
-  placeholder: string;
-  onChangeText: (s: string) => void;
-  onTest: () => void;
-  testing: boolean;
-}) {
-  const theme = useTheme();
-  const [show, setShow] = useState(false);
-  return (
-    <View style={s.row}>
-      <View style={[s.iconTile, { backgroundColor: theme.panel }]}>
-        <Icon size={16} color={theme.inkHi} />
-      </View>
-      <View style={[s.rowText, { flex: 1 }]}>
-        <Text style={[s.rowTitle, { color: theme.inkHi }]}>{title}</Text>
-        <Text style={[s.rowNote, { color: theme.inkDim }]}>{note}</Text>
-        <View style={[s.keyInputRow, { marginTop: 10 }]}>
-          <TextInput
-            value={value}
-            onChangeText={onChangeText}
-            placeholder={placeholder}
-            placeholderTextColor={theme.inkFaint}
-            secureTextEntry={!show}
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={[
-              s.keyInput,
-              {
-                color: theme.inkHi,
-                backgroundColor: theme.panel,
-                borderColor: theme.hairlineColor,
-              },
-            ]}
-          />
-          <Pressable
-            onPress={() => setShow(!show)}
-            style={[s.keyBtn, { backgroundColor: theme.panel, borderColor: theme.hairlineColor }]}
-          >
-            <Text style={[s.keyBtnLabel, { color: theme.inkDim }]}>{show ? "Hide" : "Show"}</Text>
-          </Pressable>
-          <Pressable
-            onPress={onTest}
-            disabled={testing || !value.trim()}
-            style={[
-              s.keyBtn,
-              {
-                backgroundColor: value.trim() ? theme.primary : theme.panel,
-                borderColor: value.trim() ? theme.primary : theme.hairlineColor,
-              },
-            ]}
-          >
-            {testing ? (
-              <ActivityIndicator size="small" color={theme.onPrimary} />
-            ) : (
-              <Text style={[s.keyBtnLabel, { color: value.trim() ? theme.onPrimary : theme.inkFaint }]}>Test</Text>
-            )}
-          </Pressable>
-        </View>
-      </View>
-    </View>
-  );
-}
-
 function AIPane() {
+  const theme = useTheme();
   const aiProvider       = useSettings((s) => s.aiProvider);
-  const geminiApiKey     = useSettings((s) => s.geminiApiKey);
-  const groqApiKey       = useSettings((s) => s.groqApiKey);
-  const nvidiaApiKey     = useSettings((s) => s.nvidiaApiKey);
   const nvidiaModel      = useSettings((s) => s.nvidiaModel);
-  const openrouterApiKey = useSettings((s) => s.openrouterApiKey);
   const openrouterModel  = useSettings((s) => s.openrouterModel);
-  const cohereApiKey     = useSettings((s) => s.cohereApiKey);
-  const openaiApiKey     = useSettings((s) => s.openaiApiKey);
   const openaiBaseUrl    = useSettings((s) => s.openaiBaseUrl);
   const openaiModel      = useSettings((s) => s.openaiModel);
   const aiSmartShuffle   = useSettings((s) => s.aiSmartShuffle);
@@ -1000,33 +914,13 @@ function AIPane() {
   const st = useSettings.getState();
   const toast = useUI((s) => s.toast);
 
-  const [testingGroq, setTestingGroq]             = useState(false);
-  const [testingGemini, setTestingGemini]         = useState(false);
-  const [testingNvidia, setTestingNvidia]         = useState(false);
-  const [testingOpenRouter, setTestingOpenRouter] = useState(false);
-  const [testingCohere, setTestingCohere]         = useState(false);
-  const [testingOpenAI, setTestingOpenAI]         = useState(false);
-
-  const doTest = async (
-    provider: SupportedAiProvider,
-    key: string,
-    setTesting: (v: boolean) => void,
-    opts?: { baseUrl?: string; model?: string }
-  ) => {
-    if (!key.trim()) { toast("Enter an API key first", "warning"); return; }
-    setTesting(true);
-    const res = await testAiKey(provider, key, opts);
-    setTesting(false);
-    toast(res.message, res.ok ? "success" : "error");
-  };
-
   return (
     <>
       <Card title="Smart Recommendations & Home AI">
         <ToggleRow
           icon={Sparkles}
           title="AI Home Recommendations"
-          note="Uses Gemini, NVIDIA NIM, OpenRouter, Groq & your listening taste to curate daily Home picks"
+          note="Use GAAN's managed AI pool to curate Home recommendations when available"
           value={aiHomeRecs}
           onValueChange={(v) => {
             st.setAiHomeRecs(v);
@@ -1036,14 +930,14 @@ function AIPane() {
         <ToggleRow
           icon={Sparkles}
           title="AI Enhanced Queue & Shuffle"
-          note="Uses your configured AI providers to arrange songs into harmonic vibe flow"
+          note="Use the managed AI pool to arrange songs when available"
           value={aiSmartShuffle}
           onValueChange={st.setAiSmartShuffle}
         />
         <ChoiceRow
           icon={SlidersHorizontal}
           title="Active AI Provider"
-          note="Choose which AI model to prioritize first"
+          note="Set a provider preference for the managed pool"
           value={aiProvider}
           options={["auto", "gemini", "nvidia", "openrouter", "groq", "cohere", "openai"]}
           labels={{
@@ -1057,10 +951,13 @@ function AIPane() {
           }}
           onChange={st.setAiProvider}
         />
+        <Text style={{ color: theme.inkDim, fontSize: 12, paddingHorizontal: 16, paddingBottom: 16 }}>
+          Provider keys are no longer stored on this device. AI recommendations use non-AI fallbacks until the server-side pool is available.
+        </Text>
         <SettingRow
           icon={RefreshCw}
           title="Refresh Home AI Picks now"
-          note="Re-generate curated Home tracks using your current keys & taste"
+          note="Refresh curated Home tracks using your current listener profile"
           onPress={() => {
             void curateHomePicks(null, { force: true });
             toast("Refreshing Home AI suggestions…", "info");
@@ -1069,25 +966,8 @@ function AIPane() {
       </Card>
 
       <Card
-        title="Google Gemini API"
-        badge={<StatusPill active={Boolean(geminiApiKey.trim())} />}
-      >
-        <APIKeyRow
-          icon={Sparkles}
-          title="Gemini API Key"
-          note="Models: gemini-2.5-flash & gemini-2.0-flash"
-          value={geminiApiKey}
-          placeholder="AIzaSy…"
-          onChangeText={st.setGeminiApiKey}
-          onTest={() => void doTest("gemini", geminiApiKey, setTestingGemini)}
-          testing={testingGemini}
-        />
-      </Card>
-
-      <Card
         title="NVIDIA NIM (Free Developer API)"
         note="Free API keys from build.nvidia.com (Llama 3.3 70B, Qwen 2.5 72B, Nemotron 70B)."
-        badge={<StatusPill active={Boolean(nvidiaApiKey.trim())} />}
       >
         <ChoiceRow
           icon={Cpu}
@@ -1102,22 +982,11 @@ function AIPane() {
           }}
           onChange={st.setNvidiaModel}
         />
-        <APIKeyRow
-          icon={Cpu}
-          title="NVIDIA API Key"
-          note="nvapi-… key from build.nvidia.com"
-          value={nvidiaApiKey}
-          placeholder="nvapi-…"
-          onChangeText={st.setNvidiaApiKey}
-          onTest={() => void doTest("nvidia", nvidiaApiKey, setTestingNvidia, { model: nvidiaModel })}
-          testing={testingNvidia}
-        />
       </Card>
 
       <Card
         title="OpenRouter (Free Models Cascade)"
         note="Uses free-tier :free models from openrouter.ai and cascades automatically on rate limits."
-        badge={<StatusPill active={Boolean(openrouterApiKey.trim())} />}
       >
         <ChoiceRow
           icon={Globe}
@@ -1135,51 +1004,11 @@ function AIPane() {
           }}
           onChange={st.setOpenrouterModel}
         />
-        <APIKeyRow
-          icon={Globe}
-          title="OpenRouter API Key"
-          note="sk-or-v1-… key from openrouter.ai"
-          value={openrouterApiKey}
-          placeholder="sk-or-v1-…"
-          onChangeText={st.setOpenrouterApiKey}
-          onTest={() => void doTest("openrouter", openrouterApiKey, setTestingOpenRouter, { model: openrouterModel })}
-          testing={testingOpenRouter}
-        />
-      </Card>
-
-      <Card
-        title="Groq (Ultra-Fast LPU)"
-        note="Groq provides sub-second inference using LPU accelerators."
-        badge={<StatusPill active={Boolean(groqApiKey.trim())} />}
-      >
-        <APIKeyRow
-          icon={Zap}
-          title="Groq API Key"
-          note="Model: openai/gpt-oss-120b"
-          value={groqApiKey}
-          placeholder="gsk_…"
-          onChangeText={st.setGroqApiKey}
-          onTest={() => void doTest("groq", groqApiKey, setTestingGroq)}
-          testing={testingGroq}
-        />
-      </Card>
-
-      <Card title="Cohere API" badge={<StatusPill active={Boolean(cohereApiKey.trim())} />}>
-        <APIKeyRow
-          icon={Bot}
-          title="Cohere API Key"
-          note="Model: command-r7b-12-2024"
-          value={cohereApiKey}
-          placeholder="cohere_…"
-          onChangeText={st.setCohereApiKey}
-          onTest={() => void doTest("cohere", cohereApiKey, setTestingCohere)}
-          testing={testingCohere}
-        />
       </Card>
 
       <Card
         title="Custom OpenAI / xingchiapi Gateway"
-        badge={<StatusPill active={Boolean(openaiApiKey.trim())} />}
+        note="Provider keys are managed server-side; local key entry and testing are disabled."
       >
         <SettingRow
           icon={Globe}
@@ -1208,16 +1037,6 @@ function AIPane() {
               onConfirm: (v) => st.setOpenaiModel(v.trim() || "gpt-6.1-sol"),
             })
           }
-        />
-        <APIKeyRow
-          icon={Bot}
-          title="API Key"
-          note="Bearer token for your custom endpoint"
-          value={openaiApiKey}
-          placeholder="sk-…"
-          onChangeText={st.setOpenaiApiKey}
-          onTest={() => void doTest("openai", openaiApiKey, setTestingOpenAI, { baseUrl: openaiBaseUrl, model: openaiModel })}
-          testing={testingOpenAI}
         />
       </Card>
     </>

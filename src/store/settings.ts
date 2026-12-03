@@ -1,17 +1,12 @@
 /** User settings store — ported verbatim from SOURCE src/stores/settings.ts. */
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { storage } from "../services/storage";
+import { scrubLegacyAiSettingsCopies, storage } from "../services/storage";
+import { stripLegacyAiKeyFields } from "../utils/settingsPrivacy";
 import {
-  DEFAULT_COHERE_KEY,
-  DEFAULT_GEMINI_KEY,
-  DEFAULT_GROQ_KEY,
-  DEFAULT_NVIDIA_KEY,
   DEFAULT_NVIDIA_MODEL,
   DEFAULT_OPENAI_BASE_URL,
-  DEFAULT_OPENAI_KEY,
   DEFAULT_OPENAI_MODEL,
-  DEFAULT_OPENROUTER_KEY,
   DEFAULT_OPENROUTER_MODEL,
 } from "../utils/config";
 import type { MatchLanguage } from "../utils/trackMatch";
@@ -58,14 +53,8 @@ export const DOWNLOAD_QUALITY_LABEL: Record<DownloadQuality, string> = {
   lossless: "Lossless",
 };
 
-export const ENV_GEMINI_KEY = DEFAULT_GEMINI_KEY.trim();
-export const ENV_GROQ_KEY = DEFAULT_GROQ_KEY.trim();
-export const ENV_NVIDIA_KEY = DEFAULT_NVIDIA_KEY.trim();
 export const ENV_NVIDIA_MODEL = (DEFAULT_NVIDIA_MODEL || "meta/llama-3.3-70b-instruct").trim();
-export const ENV_OPENROUTER_KEY = DEFAULT_OPENROUTER_KEY.trim();
 export const ENV_OPENROUTER_MODEL = (DEFAULT_OPENROUTER_MODEL || "openrouter/free").trim();
-export const ENV_COHERE_KEY = DEFAULT_COHERE_KEY.trim();
-export const ENV_OPENAI_KEY = DEFAULT_OPENAI_KEY.trim();
 export const ENV_OPENAI_BASE = (DEFAULT_OPENAI_BASE_URL || "https://api.xingchiapi.com/v1").trim();
 export const ENV_OPENAI_MODEL = (DEFAULT_OPENAI_MODEL || "gpt-6.1-sol").trim();
 
@@ -158,14 +147,8 @@ export interface SettingsState {
   setLocalMusicFolder(v: string | null): void;
   setFilterNonMusicAudio(v: boolean): void;
   setAiProvider(provider: "auto" | "gemini" | "groq" | "nvidia" | "openrouter" | "cohere" | "openai"): void;
-  setGeminiApiKey(key: string): void;
-  setGroqApiKey(key: string): void;
-  setNvidiaApiKey(key: string): void;
   setNvidiaModel(model: string): void;
-  setOpenrouterApiKey(key: string): void;
   setOpenrouterModel(model: string): void;
-  setCohereApiKey(key: string): void;
-  setOpenaiApiKey(key: string): void;
   setOpenaiBaseUrl(url: string): void;
   setOpenaiModel(model: string): void;
   setAiSmartShuffle(v: boolean): void;
@@ -214,14 +197,14 @@ export const useSettings = create<SettingsState>()(
       filterNonMusicAudio: true,
 
       aiProvider: "auto",
-      geminiApiKey: ENV_GEMINI_KEY,
-      groqApiKey: ENV_GROQ_KEY,
-      nvidiaApiKey: ENV_NVIDIA_KEY,
+      geminiApiKey: "",
+      groqApiKey: "",
+      nvidiaApiKey: "",
       nvidiaModel: ENV_NVIDIA_MODEL,
-      openrouterApiKey: ENV_OPENROUTER_KEY,
+      openrouterApiKey: "",
       openrouterModel: ENV_OPENROUTER_MODEL,
-      cohereApiKey: ENV_COHERE_KEY,
-      openaiApiKey: ENV_OPENAI_KEY,
+      cohereApiKey: "",
+      openaiApiKey: "",
       openaiBaseUrl: ENV_OPENAI_BASE,
       openaiModel: ENV_OPENAI_MODEL,
       aiSmartShuffle: true,
@@ -273,14 +256,8 @@ export const useSettings = create<SettingsState>()(
       setLocalMusicFolder: (localMusicFolder) => set({ localMusicFolder }),
       setFilterNonMusicAudio: (filterNonMusicAudio) => set({ filterNonMusicAudio }),
       setAiProvider: (aiProvider) => set({ aiProvider }),
-      setGeminiApiKey: (geminiApiKey) => set({ geminiApiKey: geminiApiKey.trim() }),
-      setGroqApiKey: (groqApiKey) => set({ groqApiKey: groqApiKey.trim() }),
-      setNvidiaApiKey: (nvidiaApiKey) => set({ nvidiaApiKey: nvidiaApiKey.trim() }),
       setNvidiaModel: (nvidiaModel) => set({ nvidiaModel: nvidiaModel.trim() }),
-      setOpenrouterApiKey: (openrouterApiKey) => set({ openrouterApiKey: openrouterApiKey.trim() }),
       setOpenrouterModel: (openrouterModel) => set({ openrouterModel: openrouterModel.trim() }),
-      setCohereApiKey: (cohereApiKey) => set({ cohereApiKey: cohereApiKey.trim() }),
-      setOpenaiApiKey: (openaiApiKey) => set({ openaiApiKey: openaiApiKey.trim() }),
       setOpenaiBaseUrl: (openaiBaseUrl) => set({ openaiBaseUrl: openaiBaseUrl.trim() }),
       setOpenaiModel: (openaiModel) => set({ openaiModel: openaiModel.trim() }),
       setAiSmartShuffle: (aiSmartShuffle) => set({ aiSmartShuffle }),
@@ -291,6 +268,12 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: "settings",
+      version: 2,
+      migrate: async (persistedState) => {
+        await scrubLegacyAiSettingsCopies();
+        return stripLegacyAiKeyFields(persistedState as SettingsState);
+      },
+      partialize: (state) => stripLegacyAiKeyFields(state),
       storage: createJSONStorage(() => storage),
     }
   )

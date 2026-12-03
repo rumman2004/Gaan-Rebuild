@@ -38,9 +38,11 @@ React Native + Expo Development Build port of the **GAAN** desktop music streami
 npm install
 cp .env.example .env
 ```
-Fill `.env` with your credentials (leave blank to run offline / guest-only with local music, search & YouTube Music streaming):
+Fill `.env` with your Supabase configuration (leave blank to run offline / guest-only with local music, search & YouTube Music streaming):
 - `EXPO_PUBLIC_SUPABASE_URL` & `EXPO_PUBLIC_SUPABASE_ANON_KEY`: Cloud accounts, Google OAuth, encrypted sync, and Listen-Together Rooms
-- `GEMINI_API_KEY` / `GROQ_API_KEY` / `COHERE_API_KEY` / `OPENAI_API_KEY` (optional defaults — users can also configure keys in **Settings > AI & Suggestions**)
+
+Provider credentials are no longer accepted in mobile builds or Settings. Any
+provider key previously saved in Settings must be revoked at its provider.
 
 ---
 

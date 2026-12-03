@@ -10,14 +10,8 @@
 
 import {
   useSettings,
-  ENV_GEMINI_KEY,
-  ENV_GROQ_KEY,
-  ENV_NVIDIA_KEY,
   ENV_NVIDIA_MODEL,
-  ENV_OPENROUTER_KEY,
   ENV_OPENROUTER_MODEL,
-  ENV_COHERE_KEY,
-  ENV_OPENAI_KEY,
   ENV_OPENAI_BASE,
   ENV_OPENAI_MODEL,
 } from "../store/settings";
@@ -131,17 +125,17 @@ function providerKey(provider: SupportedAiProvider): string {
   const s = useSettings.getState();
   switch (provider) {
     case "gemini":
-      return (s.geminiApiKey || ENV_GEMINI_KEY).trim();
+      return s.geminiApiKey.trim();
     case "groq":
-      return (s.groqApiKey || ENV_GROQ_KEY).trim();
+      return s.groqApiKey.trim();
     case "nvidia":
-      return (s.nvidiaApiKey || ENV_NVIDIA_KEY).trim();
+      return s.nvidiaApiKey.trim();
     case "openrouter":
-      return (s.openrouterApiKey || ENV_OPENROUTER_KEY).trim();
+      return s.openrouterApiKey.trim();
     case "cohere":
-      return (s.cohereApiKey || ENV_COHERE_KEY).trim();
+      return s.cohereApiKey.trim();
     case "openai":
-      return (s.openaiApiKey || ENV_OPENAI_KEY).trim();
+      return s.openaiApiKey.trim();
   }
 }
 
