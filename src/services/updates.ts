@@ -12,8 +12,8 @@ export const DOWNLOAD_PAGE = "https://github.com/rumman2004/Gaan-Desktop/release
 const API_LATEST = "https://api.github.com/repos/rumman2004/Gaan-Desktop/releases/latest";
 
 const parts = (v: string): number[] | null => {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());
-  return m ? m.slice(1).map(Number) : null;
+  const m = /^v?(\d+)\.(\d+)(?:\.(\d+))?$/.exec(v.trim());
+  return m ? [Number(m[1]), Number(m[2]), m[3] ? Number(m[3]) : 0] : null;
 };
 
 export function newerVersion(tag: string, current: string): string | null {
@@ -27,7 +27,7 @@ export function newerVersion(tag: string, current: string): string | null {
   return null;
 }
 
-const currentVersion = Constants.expoConfig?.version ?? "1.1.2";
+const currentVersion = Constants.expoConfig?.version ?? "1.30";
 
 interface UpdatesStore {
   state: UpdateState;

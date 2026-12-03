@@ -69,7 +69,7 @@ const environment: PlaybackEnvironment = {
   onNetwork: (listener) => NetInfo.addEventListener((state) => listener(state.isConnected !== false && state.isInternetReachable !== false)),
   transport: (identity) => new SupabasePlaybackTransport(identity),
   platform: Platform.OS,
-  appVersion: Application.nativeApplicationVersion ?? "1.1.2",
+  appVersion: Application.nativeApplicationVersion ?? "1.30",
 };
 
 const terminal = new Set(["PLAYBACK_DEVICE_REVOKED", "PLAYBACK_INSTANCE_REPLACED", "PLAYBACK_SESSION_EXPIRED", "PLAYBACK_AUTH_REQUIRED"]);

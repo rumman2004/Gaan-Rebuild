@@ -163,7 +163,7 @@ jest.mock("expo-web-browser", () => ({
 
 jest.mock("expo-application", () => ({
   applicationId: "com.gaan.mobile",
-  nativeApplicationVersion: "1.1.2",
+  nativeApplicationVersion: "1.30",
   nativeBuildVersion: "1",
 }));
 
@@ -171,7 +171,7 @@ jest.mock("expo-constants", () => ({
   __esModule: true,
   default: {
     expoConfig: {
-      version: "1.1.2",
+      version: "1.30",
       extra: {},
     },
   },

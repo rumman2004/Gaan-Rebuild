@@ -4,7 +4,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: "Gaan",
   slug: "gaan",
-  version: "1.1.2",
+  version: "1.30",
   orientation: "default",
   icon: "./assets/icon.png",
   userInterfaceStyle: "automatic",
