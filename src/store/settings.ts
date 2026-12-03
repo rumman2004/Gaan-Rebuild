@@ -2,13 +2,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { scrubLegacyAiSettingsCopies, storage } from "../services/storage";
-import { stripLegacyAiKeyFields } from "../utils/settingsPrivacy";
-import {
-  DEFAULT_NVIDIA_MODEL,
-  DEFAULT_OPENAI_BASE_URL,
-  DEFAULT_OPENAI_MODEL,
-  DEFAULT_OPENROUTER_MODEL,
-} from "../utils/config";
+import { stripRemovedAiSettings } from "../utils/settingsPrivacy";
 import type { MatchLanguage } from "../utils/trackMatch";
 
 export type ThemeMode = "system" | "dark" | "light" | "olive" | "pookie";
@@ -53,11 +47,6 @@ export const DOWNLOAD_QUALITY_LABEL: Record<DownloadQuality, string> = {
   lossless: "Lossless",
 };
 
-export const ENV_NVIDIA_MODEL = (DEFAULT_NVIDIA_MODEL || "meta/llama-3.3-70b-instruct").trim();
-export const ENV_OPENROUTER_MODEL = (DEFAULT_OPENROUTER_MODEL || "openrouter/free").trim();
-export const ENV_OPENAI_BASE = (DEFAULT_OPENAI_BASE_URL || "https://api.xingchiapi.com/v1").trim();
-export const ENV_OPENAI_MODEL = (DEFAULT_OPENAI_MODEL || "gpt-6.1-sol").trim();
-
 export interface SettingsState {
   downloadDir: string | null;
   downloadQuality: DownloadQuality;
@@ -95,17 +84,6 @@ export interface SettingsState {
   localMusicFolder: string | null;
   filterNonMusicAudio: boolean;
 
-  aiProvider: "auto" | "gemini" | "groq" | "nvidia" | "openrouter" | "cohere" | "openai";
-  geminiApiKey: string;
-  groqApiKey: string;
-  nvidiaApiKey: string;
-  nvidiaModel: string;
-  openrouterApiKey: string;
-  openrouterModel: string;
-  cohereApiKey: string;
-  openaiApiKey: string;
-  openaiBaseUrl: string;
-  openaiModel: string;
   aiSmartShuffle: boolean;
   aiHomeRecs: boolean;
 
@@ -146,11 +124,6 @@ export interface SettingsState {
   setLyricsOffset(seconds: number): void;
   setLocalMusicFolder(v: string | null): void;
   setFilterNonMusicAudio(v: boolean): void;
-  setAiProvider(provider: "auto" | "gemini" | "groq" | "nvidia" | "openrouter" | "cohere" | "openai"): void;
-  setNvidiaModel(model: string): void;
-  setOpenrouterModel(model: string): void;
-  setOpenaiBaseUrl(url: string): void;
-  setOpenaiModel(model: string): void;
   setAiSmartShuffle(v: boolean): void;
   setAiHomeRecs(v: boolean): void;
   setDontRepeatSuggestions(v: boolean): void;
@@ -196,17 +169,6 @@ export const useSettings = create<SettingsState>()(
       localMusicFolder: null,
       filterNonMusicAudio: true,
 
-      aiProvider: "auto",
-      geminiApiKey: "",
-      groqApiKey: "",
-      nvidiaApiKey: "",
-      nvidiaModel: ENV_NVIDIA_MODEL,
-      openrouterApiKey: "",
-      openrouterModel: ENV_OPENROUTER_MODEL,
-      cohereApiKey: "",
-      openaiApiKey: "",
-      openaiBaseUrl: ENV_OPENAI_BASE,
-      openaiModel: ENV_OPENAI_MODEL,
       aiSmartShuffle: true,
       aiHomeRecs: true,
 
@@ -255,11 +217,6 @@ export const useSettings = create<SettingsState>()(
       setLyricsOffset: (seconds) => set({ lyricsOffset: Math.round(Math.min(3, Math.max(-3, seconds)) * 20) / 20 }),
       setLocalMusicFolder: (localMusicFolder) => set({ localMusicFolder }),
       setFilterNonMusicAudio: (filterNonMusicAudio) => set({ filterNonMusicAudio }),
-      setAiProvider: (aiProvider) => set({ aiProvider }),
-      setNvidiaModel: (nvidiaModel) => set({ nvidiaModel: nvidiaModel.trim() }),
-      setOpenrouterModel: (openrouterModel) => set({ openrouterModel: openrouterModel.trim() }),
-      setOpenaiBaseUrl: (openaiBaseUrl) => set({ openaiBaseUrl: openaiBaseUrl.trim() }),
-      setOpenaiModel: (openaiModel) => set({ openaiModel: openaiModel.trim() }),
       setAiSmartShuffle: (aiSmartShuffle) => set({ aiSmartShuffle }),
       setAiHomeRecs: (aiHomeRecs) => set({ aiHomeRecs }),
       setDontRepeatSuggestions: (dontRepeatSuggestions) => set({ dontRepeatSuggestions }),
@@ -268,12 +225,12 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: "settings",
-      version: 2,
+      version: 3,
       migrate: async (persistedState) => {
         await scrubLegacyAiSettingsCopies();
-        return stripLegacyAiKeyFields(persistedState as SettingsState);
+        return stripRemovedAiSettings(persistedState as SettingsState);
       },
-      partialize: (state) => stripLegacyAiKeyFields(state),
+      partialize: (state) => stripRemovedAiSettings(state),
       storage: createJSONStorage(() => storage),
     }
   )

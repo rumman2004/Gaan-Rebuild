@@ -68,6 +68,8 @@ export const useAIHomePicks = create<AIHomePicksState>()(
     () => INITIAL_STATE,
     {
       name: "ai-home-picks",
+      version: 2,
+      migrate: () => INITIAL_STATE,
       storage: createJSONStorage(() => storage),
       partialize: (s) => ({
         headline: s.headline,
@@ -90,24 +92,30 @@ function dayPeriodLabel(now = new Date()): "morning" | "afternoon" | "evening" |
   return "late night";
 }
 
+export function compactTasteSummary(profile: { artists?: readonly { name: string }[] } | null): {
+  genres: string[];
+  artists: { name: string; affinity: "strong" | "medium" | "light" }[];
+} {
+  const artists = (profile?.artists ?? [])
+    .slice(0, 12)
+    .map((artist) => artist.name.trim())
+    .filter(Boolean);
+  const tierSize = Math.max(1, Math.ceil(artists.length / 3));
+  return {
+    genres: [],
+    artists: artists.map((name, index) => ({
+      name,
+      affinity: index < tierSize ? "strong" : index < tierSize * 2 ? "medium" : "light",
+    })),
+  };
+}
+
 function buildCuratorPrompt(profile: TasteProfile | null): { prompt: string; bucketKey: string; excludeIds: Set<string> } {
-  const lib = useLibrary.getState();
   const settings = useSettings.getState();
   const period = dayPeriodLabel();
   const hidden = hiddenNow(useHomeEngagement.getState().hiddenTracks, Date.now());
 
-  const topArtists = (profile?.artists ?? [])
-    .slice(0, 8)
-    .map((a) => a.name)
-    .filter(Boolean);
-
-  const recentTracks = (profile?.recentlyPlayed?.length ? profile.recentlyPlayed : lib.history)
-    .slice(0, 8)
-    .map((t) => `"${t.title}" by ${t.artist}`);
-
-  const likedTracks = lib.liked
-    .slice(0, 8)
-    .map((t) => `"${t.title}" by ${t.artist}`);
+  const lib = useLibrary.getState();
 
   const excludeIds = new Set<string>([
     ...hidden,
@@ -115,33 +123,12 @@ function buildCuratorPrompt(profile: TasteProfile | null): { prompt: string; buc
     ...(profile?.recentlyPlayed ?? []).slice(0, 8).map((t) => t.id),
   ]);
 
-  const langHint = settings.matchLanguage
-    ? `Preferred language/region focus: ${settings.matchLanguage}.`
-    : "Match the listener's natural languages & cultural mix shown in their history.";
-
-  const hasSignals = topArtists.length > 0 || recentTracks.length > 0 || likedTracks.length > 0;
-  const seedSection = hasSignals
-    ? [
-        topArtists.length ? `Top artists: ${topArtists.join(", ")}` : "",
-        recentTracks.length ? `Recently played: ${recentTracks.join(", ")}` : "",
-        likedTracks.length ? `Liked favorites: ${likedTracks.join(", ")}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n")
-    : "No personal play history yet (cold start): curate standout, critically acclaimed tracks across Indie, Pop, R&B, Bollywood Soul, and Acoustic Chill.";
-
-  const prompt = `Time of day: ${period}.
-${langHint}
-Listener profile:
-${seedSection}
-
-Curate 8 fresh music recommendations tailored for this listener's Home screen right now.
-Rules:
-1. Blend familiar artists/styles they love with adjacent discoveries (never repeat two tracks from the exact same artist back-to-back, and avoid suggesting the exact recently played titles above).
-2. Provide a sleek personalized shelf headline (2-4 words, e.g. "Velvet Dusk Rotation", "Bollywood Evening Pulse") and short subtitle (4-8 words).
-3. For each song include exact "title", "artist", and a concise 3-5 word "reason" describing why it fits (e.g. "Warm acoustic evening vibe", "Shares dreamy synth texture").
-4. Respond strictly with valid JSON matching:
-{"headline": "...", "subtitle": "...", "songs": [{"title": "...", "artist": "...", "reason": "...", "mood": "..."}]}`;
+  const prompt = JSON.stringify({
+    timeOfDay: period,
+    language: settings.matchLanguage || null,
+    taste: compactTasteSummary(profile),
+    count: 8,
+  });
 
   const bucketKey = `${profile?.signature ?? "cold"}::${period}::${settings.matchLanguage || "any"}`;
   return { prompt, bucketKey, excludeIds };

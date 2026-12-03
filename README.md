@@ -1,118 +1,122 @@
-# PROVISIONAL: built on an unverified contract
-
-Live Supabase deployment, Realtime authorization, Cron, and real-device playback
-have not been verified. This implementation is not release-ready; see
-[MOBILE_HANDOFF.md](./MOBILE_HANDOFF.md), [MOBILE_PLAN.md](./MOBILE_PLAN.md),
-and [MOBILE_TEST_CHECKLIST.md](./MOBILE_TEST_CHECKLIST.md) for the current
-boundary and remaining live verification.
-
 # GAAN Mobile (Android & iOS)
 
-React Native + Expo Development Build port of the **GAAN** desktop music streaming & local library app (`D:\Rumman Ahmed\Projects\depolyed\gaan desktop`), with full feature parity across playback DSP, discovery, lyrics, offline M4A downloads, Listen-Together rooms, Spotify import/matching, AI Smart Shuffle, and GAAN Replay.
+**Free, open-source music streaming and local library player for Android & iOS** — built with Expo SDK 58, React Native, TypeScript, and a custom native Kotlin + Swift DSP audio engine.
+
+**[Website](https://gaan.website)** · **[Releases](https://github.com/rumman2004/Gaan-Rebuild/releases)** · **[CI Workflow](.github/workflows/build-mobile.yml)** · **[Desktop App](https://github.com/rumman2004/Gaan-Desktop)** · **[License](LICENSE)**
+
+[![Latest Release](https://img.shields.io/github/v/release/rumman2004/Gaan-Rebuild?label=release&color=a8324a)](https://github.com/rumman2004/Gaan-Rebuild/releases/latest)
+[![Build Status](https://github.com/rumman2004/Gaan-Rebuild/actions/workflows/build-mobile.yml/badge.svg)](https://github.com/rumman2004/Gaan-Rebuild/actions/workflows/build-mobile.yml)
+[![License: GPL-3.0](https://img.shields.io/github/license/rumman2004/Gaan-Rebuild?color=a8324a)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-Android%207%2B%20%C2%B7%20iOS%2016.4%2B-1f6f5c)](#installation)
 
 ---
 
-## Project Architecture
+## Highlights
 
-- **Framework**: Expo SDK 58 Development Build (`expo-dev-client` + `npx expo prebuild`) with TypeScript (`strict: true`)
-- **State**: Zustand 5 persisted stores (`src/store/`) backed by `expo-file-system` JSON files, `@react-native-async-storage/async-storage`, and `expo-secure-store` (Keystore / Keychain)
-- **Navigation & Responsive Chrome**: Custom history-stack shell (`src/navigation/RootNavigator.tsx`) adapting cleanly between:
-  - **Phone (`width < 768`)**: TopBar, 4-tab Bottom Bar (`Home`, `Explore`, `Search`, `Library`), overflow/avatar shortcuts (`Downloads`, `Local Music`, `Replay`, `Podcasts`, `Spotify`, `Settings`), sticky expandable Miniplayer, Android hardware `BackHandler`
-  - **Tablet (`width >= 768`)**: Persistent 3-pane desktop layout (`Sidebar` library rail | main view | collapsible `RightRail` for Queue, Details, Lyrics, or Room)
-- **Native Audio & Media Engine (`modules/gaan-audio/`)**:
-  - **Android (Kotlin)**: Dual Media3 `ExoPlayer` decks (`deckA`/`deckB`), smooth crossfade gain ramping, Android `DynamicsProcessing` 10-band graphic EQ + post-EQ auto-headroom limiter, `Visualizer` 32-band FFT spectrum analyzer, pitch-preserving playback speed (`0.5x–2.0x`), skip silence, `MediaSessionCompat` + `GaanPlaybackService` (`foregroundServiceType="mediaPlayback"` MediaStyle notification), audio route switching, native `MediaMetadataRetriever` tag/artwork extraction, and `CookieManager` HttpOnly cookie bridge.
-  - **iOS (Swift)**: Dual `AVPlayer` decks with `MTAudioProcessingTap` DSP (`AVAudioUnitEQ` 10-band peaking EQ + dynamic limiter + `vDSP` 32-band FFT), `MPNowPlayingInfoCenter` & `MPRemoteCommandCenter` lockscreen controls, `AVRoutePickerView` AirPlay route sheet, `AVAsset` tag/artwork extraction, and `WKWebsiteDataStore` HttpOnly cookie bridge.
+- **Ad-Free Streaming & Unified Local Library** — Stream YouTube Music's public catalog without signing into Google, alongside local audio files (`MP3`, `M4A/AAC`, `FLAC`, `OGG`, `Opus`, `WAV`) in one unified queue.
+- **Native Dual-Deck Audio DSP (`modules/gaan-audio/`)** — Custom Kotlin & Swift audio engine supporting dual-deck crossfade, a 10-band equalizer with auto-headroom limiting, 32-band real-time FFT spectrum analysis, pitch-preserving playback speed (`0.5x–2.0x`), skip silence, and native lockscreen/notification media controls.
+- **Synchronized Lyrics & Offsets** — Real-time synced lyrics with per-track timing offset adjustments and dedicated fullscreen lyrics view.
+- **Responsive Phone & Tablet Layouts** — Phone mode (`< 768px`) pairs a compact 4-tab bar and swipe-down Now Playing sheet with a lightweight queue popup; Tablet mode (`>= 768px`) opens a persistent 3-pane workspace with sidebar library navigation and collapsible right rail.
+- **Cloud Sync, Rooms & Spotify Import** — Optional Supabase-backed accounts, device playback handoff, Listen-Together Rooms, and public Spotify playlist matching/import.
+- **Offline Downloads & Replay Stats** — Save tracks for offline playback, track listening streaks and top artists/songs, and export 1080×1920 Replay story cards.
+- **Custom Designer Themes** — Switch between **System**, **Dark**, **Light**, **Olive**, and **Pookie** palettes with dynamic album-cover accents.
 
 ---
 
-## Setup
+## Installation
+
+Prebuilt installers are published on **[GitHub Releases](https://github.com/rumman2004/Gaan-Rebuild/releases/latest)**:
+
+| Platform | Artifact | Notes |
+|---|---|---|
+| **Android** (7.0+) | `Gaan-Android-<version>.apk` | Direct APK install (enable *Install unknown apps* if prompted) |
+| **iOS** (16.4+) | `Gaan-iOS-<version>-unsigned.ipa` | Unsigned IPA for AltStore, SideStore, Sideloadly, or TrollStore |
+
+---
+
+## Architecture
+
+- **Framework**: Expo SDK 58 (`expo-dev-client` + `expo prebuild`), React Native `0.88`, TypeScript (`strict: true`)
+- **State & Storage**: Zustand 5 stores (`src/store/`) backed by `expo-file-system`, `AsyncStorage`, and `expo-secure-store` (Android Keystore / iOS Keychain)
+- **Native Module (`modules/gaan-audio/`)**:
+  - **Android (Kotlin)**: Dual Media3 `ExoPlayer` decks, `DynamicsProcessing` 10-band EQ + post-EQ limiter, `Visualizer` 32-band FFT, `GaanPlaybackService` foreground media notification (`MediaSessionCompat`), audio output routing, `MediaMetadataRetriever` metadata/artwork extraction, and `CookieManager` bridge.
+  - **iOS (Swift)**: Dual `AVPlayer` decks with `MTAudioProcessingTap` DSP (`AVAudioUnitEQ`, soft limiter, `vDSP` 32-band FFT), `MPNowPlayingInfoCenter` / `MPRemoteCommandCenter` controls, `AVRoutePickerView` AirPlay sheet, `AVAsset` tag extraction, and `WKWebsiteDataStore` bridge.
+
+> For internal migration notes and live-contract verification boundaries, see [MOBILE_HANDOFF.md](MOBILE_HANDOFF.md), [MOBILE_PLAN.md](MOBILE_PLAN.md), and [MOBILE_TEST_CHECKLIST.md](MOBILE_TEST_CHECKLIST.md).
+
+---
+
+## CI / Automated Builds (GitHub Actions)
+
+[`.github/workflows/build-mobile.yml`](.github/workflows/build-mobile.yml) runs TypeScript, ESLint, and Jest checks on every push/PR to `main`, builds both Android APK and iOS IPA artifacts on `workflow_dispatch` or `v*` tags, and attaches release assets automatically on version tags (`v*`).
+
+### Required GitHub Repository Secrets
+
+Configure under **Settings -> Secrets and variables -> Actions**:
+
+| Secret | Required | Description |
+|---|---|---|
+| `ENV_FILE` | Alternative to individual keys | Full `.env` contents (see [`.env.example`](.env.example)) |
+| `EXPO_PUBLIC_SUPABASE_URL` *(or `GAAN_SUPABASE_URL`)* | Yes (if not using `ENV_FILE`) | Supabase project URL for auth, sync, and Rooms |
+| `EXPO_PUBLIC_SUPABASE_ANON_KEY` *(or `GAAN_SUPABASE_KEY`)* | Yes (if not using `ENV_FILE`) | Supabase publishable/anon key |
+| `GAAN_YOUTUBE_API_KEY` | Optional | Optional build-time PO-token key |
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Optional | Release keystore signing for Android (falls back to Expo debug signing when omitted) |
+
+---
+
+## Local Development
 
 ### Prerequisites
-- **Node.js** >= 20 and **npm**
-- **Android**: Android Studio / Android SDK (`compileSdk 37`, `targetSdk 36`, `minSdk 24`, `NDK 27`), JDK 17+ (JDK 21/24 recommended)
-- **iOS**: macOS with Xcode 16+, CocoaPods (`pod install`), iOS deployment target >= 16.4
-- *(Optional)* EAS CLI (`npm i -g eas-cli`) for cloud builds & Play Store / App Store submission
+- **Node.js** >= 20 (`22` used in CI) and **npm**
+- **Android**: Android Studio / SDK (`compileSdk 37`, `targetSdk 36`, `minSdk 24`, `NDK 27`), JDK 17+
+- **iOS**: macOS with Xcode 16+, CocoaPods, iOS deployment target `>= 16.4`
 
-### 1. Install Dependencies & Configure Environment
+### Setup
 ```bash
 npm install
 cp .env.example .env
 ```
-Fill `.env` with your Supabase configuration (leave blank to run offline / guest-only with local music, search & YouTube Music streaming):
-- `EXPO_PUBLIC_SUPABASE_URL` & `EXPO_PUBLIC_SUPABASE_ANON_KEY`: Cloud accounts, Google OAuth, encrypted sync, and Listen-Together Rooms
+Populate `.env` with your Supabase keys (or leave empty for guest/offline & local playback mode). Never commit `.env`.
 
-Provider credentials are no longer accepted in mobile builds or Settings. Any
-provider key previously saved in Settings must be revoked at its provider.
-
----
-
-## Running in Development
-
-### Prebuild Native Projects (`android/` & `ios/`)
-Because `modules/gaan-audio` is a custom Kotlin + Swift Expo module, run prebuild to generate/sync the native projects before building:
+### Prebuild & Run
+Because `modules/gaan-audio` is a custom Kotlin + Swift Expo module, generate the native folders before native builds:
 ```bash
 npx expo prebuild --clean
 ```
 
-### Android (Emulator or USB Device)
+**Android**
 ```bash
-# Build & install native debug dev client + launch Metro
 npx expo run:android
-
-# Or build the standalone debug APK directly via Gradle:
+# Or standalone debug/release APK via Gradle:
 cd android
 ./gradlew assembleDebug
+./gradlew assembleRelease
 ```
-*(On Windows PowerShell use `.\gradlew assembleDebug`; output APK is placed under `android/app/build/outputs/apk/debug/app-debug.apk`.)*
 
-### iOS (macOS Xcode Simulator or Device)
+**iOS (macOS)**
 ```bash
-# Install native Pods and run on iOS Simulator:
-npx expo prebuild --platform ios
+npx expo prebuild --platform ios --no-install
 cd ios && pod install && cd ..
 npx expo run:ios
-
-# Or build directly with xcodebuild on macOS:
-xcodebuild -workspace ios/Gaan.xcworkspace -scheme Gaan -configuration Debug -sdk iphonesimulator -derivedDataPath ios/build
 ```
 
-### Start Metro Dev Server Only
+**Metro Dev Server Only**
 ```bash
 npm start
 ```
 
 ---
 
-## Verification & Testing
+## Verification
 
 ```bash
-# TypeScript strict check
-npm run typecheck
-
-# ESLint check
-npm run lint
-
-# Jest unit + React Native Testing Library component tests
-npm test
+npm run typecheck   # tsc --noEmit
+npm run lint        # eslint .
+npm test            # Jest + React Native Testing Library
 ```
 
 ---
 
-## Release Builds
+## License
 
-### Android Signed Release APK / AAB
-1. Generate a release keystore (`keytool -genkeypair ... -keystore my-release-key.jks`) and configure signing in `android/gradle.properties` or via EAS credentials.
-2. Build an Android App Bundle (`.aab`) or release APK:
-   ```bash
-   cd android
-   ./gradlew bundleRelease   # Play Store AAB
-   ./gradlew assembleRelease # Direct sideload APK
-   ```
-
-### iOS App Store IPA (macOS / EAS Build)
-- Using Xcode: open `ios/Gaan.xcworkspace`, select your Apple Team under **Signing & Capabilities**, then **Product > Archive**.
-- Or build reproducibly in the cloud on any OS via EAS:
-  ```bash
-  eas build --platform android --profile production
-  eas build --platform ios --profile production
-  ```
+Licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for full terms.

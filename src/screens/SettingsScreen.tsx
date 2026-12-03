@@ -40,7 +40,6 @@ import {
   Clapperboard,
   CloudDownload,
   CloudUpload,
-  Cpu,
   Database,
   Download,
   Droplets,
@@ -114,12 +113,8 @@ import {
   setUsername as authSetUsername,
   signOut,
 } from "../services/auth";
-import { getLocalLibrary, pickAndAddFolder, scanLibrary } from "../services/localLibrary";
-import {
-  NVIDIA_FREE_MODELS,
-  OPENROUTER_FREE_MODELS,
-} from "../services/aiRecs";
 import { curateHomePicks } from "../services/aiHomeCurator";
+import { getLocalLibrary, pickAndAddFolder, scanLibrary } from "../services/localLibrary";
 import { wallCovers } from "../utils/collection";
 import { displayNameProblem, normalizeDisplayName } from "../utils/accountValidators";
 import { MATCH_LANGUAGES } from "../utils/trackMatch";
@@ -163,8 +158,8 @@ const CATEGORIES: {
     id: "ai",
     label: "AI & Suggestions",
     icon: Sparkles,
-    lede: "Configure your API keys for AI Smart Shuffle and music recommendations",
-    keywords: ["gemini", "nvidia", "nim", "openrouter", "groq", "cohere", "openai", "api", "key", "model", "shuffle", "home picks"],
+    lede: "Choose how recommendations and queue shuffle behave",
+    keywords: ["recommendations", "shuffle", "home picks"],
   },
   {
     id: "sound",
@@ -904,15 +899,9 @@ function PlaybackPane() {
 
 function AIPane() {
   const theme = useTheme();
-  const aiProvider       = useSettings((s) => s.aiProvider);
-  const nvidiaModel      = useSettings((s) => s.nvidiaModel);
-  const openrouterModel  = useSettings((s) => s.openrouterModel);
-  const openaiBaseUrl    = useSettings((s) => s.openaiBaseUrl);
-  const openaiModel      = useSettings((s) => s.openaiModel);
   const aiSmartShuffle   = useSettings((s) => s.aiSmartShuffle);
   const aiHomeRecs       = useSettings((s) => s.aiHomeRecs);
   const st = useSettings.getState();
-  const toast = useUI((s) => s.toast);
 
   return (
     <>
@@ -934,110 +923,9 @@ function AIPane() {
           value={aiSmartShuffle}
           onValueChange={st.setAiSmartShuffle}
         />
-        <ChoiceRow
-          icon={SlidersHorizontal}
-          title="Active AI Provider"
-          note="Set a provider preference for the managed pool"
-          value={aiProvider}
-          options={["auto", "gemini", "nvidia", "openrouter", "groq", "cohere", "openai"]}
-          labels={{
-            auto: "Auto Cascade",
-            gemini: "Google Gemini",
-            nvidia: "NVIDIA NIM Free",
-            openrouter: "OpenRouter Free",
-            groq: "Groq (LPU)",
-            cohere: "Cohere",
-            openai: "Custom OpenAI",
-          }}
-          onChange={st.setAiProvider}
-        />
         <Text style={{ color: theme.inkDim, fontSize: 12, paddingHorizontal: 16, paddingBottom: 16 }}>
-          Provider keys are no longer stored on this device. AI recommendations use non-AI fallbacks until the server-side pool is available.
+          The shared AI service is not available in this build. Local recommendation and queue fallbacks continue to work.
         </Text>
-        <SettingRow
-          icon={RefreshCw}
-          title="Refresh Home AI Picks now"
-          note="Refresh curated Home tracks using your current listener profile"
-          onPress={() => {
-            void curateHomePicks(null, { force: true });
-            toast("Refreshing Home AI suggestions…", "info");
-          }}
-        />
-      </Card>
-
-      <Card
-        title="NVIDIA NIM (Free Developer API)"
-        note="Free API keys from build.nvidia.com (Llama 3.3 70B, Qwen 2.5 72B, Nemotron 70B)."
-      >
-        <ChoiceRow
-          icon={Cpu}
-          title="NVIDIA Model"
-          note="Primary free model before fallback"
-          value={NVIDIA_FREE_MODELS.includes(nvidiaModel as (typeof NVIDIA_FREE_MODELS)[number]) ? (nvidiaModel as (typeof NVIDIA_FREE_MODELS)[number]) : NVIDIA_FREE_MODELS[0]}
-          options={[...NVIDIA_FREE_MODELS]}
-          labels={{
-            "meta/llama-3.3-70b-instruct": "Llama 3.3 70B",
-            "qwen/qwen2.5-72b-instruct": "Qwen 2.5 72B",
-            "nvidia/llama-3.1-nemotron-70b-instruct": "Nemotron 70B",
-          }}
-          onChange={st.setNvidiaModel}
-        />
-      </Card>
-
-      <Card
-        title="OpenRouter (Free Models Cascade)"
-        note="Uses free-tier :free models from openrouter.ai and cascades automatically on rate limits."
-      >
-        <ChoiceRow
-          icon={Globe}
-          title="OpenRouter Free Model"
-          note="Select auto-router or a specific free model"
-          value={OPENROUTER_FREE_MODELS.includes(openrouterModel as (typeof OPENROUTER_FREE_MODELS)[number]) ? (openrouterModel as (typeof OPENROUTER_FREE_MODELS)[number]) : OPENROUTER_FREE_MODELS[0]}
-          options={[...OPENROUTER_FREE_MODELS]}
-          labels={{
-            "openrouter/free": "Auto Free Router",
-            "google/gemini-2.0-flash-exp:free": "Gemini 2.0 Flash (Free)",
-            "meta-llama/llama-3.3-70b-instruct:free": "Llama 3.3 70B (Free)",
-            "deepseek/deepseek-chat-v3-0324:free": "DeepSeek V3 (Free)",
-            "qwen/qwen3-32b:free": "Qwen 3 32B (Free)",
-            "mistralai/mistral-small-3.1-24b-instruct:free": "Mistral Small 3.1 (Free)",
-          }}
-          onChange={st.setOpenrouterModel}
-        />
-      </Card>
-
-      <Card
-        title="Custom OpenAI / xingchiapi Gateway"
-        note="Provider keys are managed server-side; local key entry and testing are disabled."
-      >
-        <SettingRow
-          icon={Globe}
-          title="Base URL"
-          note={`Current: ${openaiBaseUrl || "https://api.xingchiapi.com/v1"}`}
-          onPress={() =>
-            useUI.getState().openDialog({
-              title: "Base URL",
-              initialValue: openaiBaseUrl,
-              placeholder: "https://api.xingchiapi.com/v1",
-              confirmLabel: "Save",
-              onConfirm: (v) => st.setOpenaiBaseUrl(v.trim() || "https://api.xingchiapi.com/v1"),
-            })
-          }
-        />
-        <SettingRow
-          icon={Cpu}
-          title="Model Name"
-          note={`Current: ${openaiModel || "gpt-6.1-sol"}`}
-          onPress={() =>
-            useUI.getState().openDialog({
-              title: "Model Name",
-              initialValue: openaiModel,
-              placeholder: "gpt-6.1-sol",
-              confirmLabel: "Save",
-              onConfirm: (v) => st.setOpenaiModel(v.trim() || "gpt-6.1-sol"),
-            })
-          }
-        />
       </Card>
     </>
   );

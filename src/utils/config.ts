@@ -12,21 +12,9 @@ export const SUPABASE_ANON_KEY =
   (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || process.env.GAAN_SUPABASE_KEY : "") ||
   "";
 
-export const DEFAULT_NVIDIA_MODEL =
-  extra.nvidiaModel ||
-  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_NVIDIA_MODEL || process.env.NVIDIA_MODEL : "") ||
-  "";
-export const DEFAULT_OPENROUTER_MODEL =
-  extra.openrouterModel ||
-  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_OPENROUTER_MODEL || process.env.OPENROUTER_MODEL : "") ||
-  "";
-export const DEFAULT_OPENAI_BASE_URL =
-  extra.openaiBaseUrl ||
-  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_OPENAI_BASE_URL || process.env.OPENAI_BASE_URL : "") ||
-  "";
-export const DEFAULT_OPENAI_MODEL =
-  extra.openaiModel ||
-  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_OPENAI_MODEL || process.env.OPENAI_MODEL : "") ||
+export const YOUTUBE_PO_TOKEN_API_KEY =
+  extra.youtubePoTokenApiKey ||
+  (typeof process !== "undefined" ? process.env.GAAN_YOUTUBE_API_KEY : "") ||
   "";
 
 /** Deep-link scheme used for the Google OAuth redirect back into the app. */

@@ -12,6 +12,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   scheme: ["gaan", "bytune"],
   ios: {
     bundleIdentifier: "com.gaan.music",
+    deploymentTarget: "16.4",
     supportsTablet: true,
     infoPlist: {
       UIBackgroundModes: ["audio"],
@@ -25,7 +26,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     package: "com.gaan.music",
     adaptiveIcon: {
       foregroundImage: "./assets/adaptive-foreground.png",
-      backgroundColor: "#000000",
+      backgroundImage: "./assets/adaptive-background.png",
+      backgroundColor: "#1C0119",
     },
     predictiveBackGestureEnabled: true,
     intentFilters: [
@@ -72,9 +74,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   extra: {
     supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL || process.env.GAAN_SUPABASE_URL || "",
     supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || process.env.GAAN_SUPABASE_KEY || "",
-    nvidiaModel: process.env.EXPO_PUBLIC_NVIDIA_MODEL || process.env.NVIDIA_MODEL || "",
-    openrouterModel: process.env.EXPO_PUBLIC_OPENROUTER_MODEL || process.env.OPENROUTER_MODEL || "",
-    openaiBaseUrl: process.env.EXPO_PUBLIC_OPENAI_BASE_URL || process.env.OPENAI_BASE_URL || "",
-    openaiModel: process.env.EXPO_PUBLIC_OPENAI_MODEL || process.env.OPENAI_MODEL || "",
+    youtubePoTokenApiKey: process.env.GAAN_YOUTUBE_API_KEY || "",
   },
 });

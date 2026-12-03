@@ -1,0 +1,343 @@
+# Mobile CI & Release Builds (Android APK + iOS IPA)
+# Triggers:
+# - push / pull_request on `main`: runs fast JS verification (typecheck, lint, jest, expo config).
+# - push of `v*` tags: verifies, builds Android APK + iOS IPA in parallel, and publishes a GitHub Release.
+# - workflow_dispatch: manual trigger from Actions tab (`platforms`: both/android/ios, optional `tag` for release).
+# Required GitHub Actions Secrets (Settings -> Secrets and variables -> Actions):
+#   Option A (individual secrets matching .env.example):
+#     EXPO_PUBLIC_SUPABASE_URL       (or GAAN_SUPABASE_URL)
+#     EXPO_PUBLIC_SUPABASE_ANON_KEY  (or GAAN_SUPABASE_KEY)
+#     GAAN_YOUTUBE_API_KEY           (optional)
+#   Option B (single raw .env file secret):
+#     ENV_FILE                       (full .env contents; individual secrets act as overrides/fallbacks)
+# Optional Android release signing secrets (omit to sign with Expo's debug keystore for direct APK sideloading):
+#     ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+
+name: Build Mobile (Android & iOS)
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Platforms to build"
+        type: choice
+        required: true
+        default: "both"
+        options:
+          - both
+          - android
+          - ios
+      tag:
+        description: "Optional GitHub Release tag to attach artifacts to (e.g. v1.30). Empty = Actions artifacts only."
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mobile-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  verify:
+    name: Typecheck, Lint & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.tag || github.ref_name) || github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Read app version
+        id: meta
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate Expo public config
+        run: npx expo config --type public --json > /dev/null
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run Jest tests
+        run: npm test
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+
+  android:
+    name: Build Android APK
+    needs: verify
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'both' || inputs.platforms == 'android'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.tag || github.ref_name) || github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure .env from GitHub Secrets
+        env:
+          SECRET_ENV_FILE: ${{ secrets.ENV_FILE }}
+          SECRET_EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          SECRET_EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          SECRET_GAAN_SUPABASE_URL: ${{ secrets.GAAN_SUPABASE_URL }}
+          SECRET_GAAN_SUPABASE_KEY: ${{ secrets.GAAN_SUPABASE_KEY }}
+          SECRET_GAAN_YOUTUBE_API_KEY: ${{ secrets.GAAN_YOUTUBE_API_KEY }}
+        run: node .github/scripts/write-ci-env.mjs
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Generate Android native project (Expo Prebuild)
+        run: npx expo prebuild --platform android --clean
+
+      - name: Decode optional Android release keystore
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "${KEYSTORE_B64}" ] && [ -n "${KEYSTORE_PASS}" ] && [ -n "${KEY_ALIAS}" ]; then
+            echo "${KEYSTORE_B64}" | base64 --decode > android/app/release.keystore
+            echo "custom_signing=true" >> "$GITHUB_OUTPUT"
+            echo "Release keystore configured."
+          else
+            echo "custom_signing=false" >> "$GITHUB_OUTPUT"
+            echo "No release keystore secrets set; building with Expo default signing config."
+          fi
+
+      - name: Build Android Release APK
+        env:
+          NODE_ENV: production
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd android
+          GRADLE_ARGS=(assembleRelease --no-daemon --max-workers=2)
+          if [ "${{ steps.signing.outputs.custom_signing }}" = "true" ]; then
+            GRADLE_ARGS+=(
+              "-Pandroid.injected.signing.store.file=${{ github.workspace }}/android/app/release.keystore"
+              "-Pandroid.injected.signing.store.password=${KEYSTORE_PASS}"
+              "-Pandroid.injected.signing.key.alias=${KEY_ALIAS}"
+              "-Pandroid.injected.signing.key.password=${KEY_PASS:-$KEYSTORE_PASS}"
+            )
+          fi
+          ./gradlew "${GRADLE_ARGS[@]}"
+
+      - name: Clean up temporary secrets
+        if: always()
+        run: rm -f android/app/release.keystore .env
+
+      - name: Package and verify Android APK
+        run: |
+          set -euo pipefail
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          unzip -l "$APK" | grep -q "assets/index.android.bundle" || {
+            echo "::error::Missing assets/index.android.bundle inside release APK!"
+            exit 1
+          }
+          mkdir -p dist
+          VERSION="${{ needs.verify.outputs.version }}"
+          OUT="dist/Gaan-Android-${VERSION}.apk"
+          cp "$APK" "$OUT"
+          (cd dist && sha256sum "Gaan-Android-${VERSION}.apk" > "Gaan-Android-${VERSION}.apk.sha256")
+          ls -lh dist/
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaan-android
+          path: |
+            dist/Gaan-Android-*.apk
+            dist/Gaan-Android-*.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  ios:
+    name: Build iOS IPA
+    needs: verify
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'both' || inputs.platforms == 'ios'))
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.tag || github.ref_name) || github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure .env from GitHub Secrets
+        env:
+          SECRET_ENV_FILE: ${{ secrets.ENV_FILE }}
+          SECRET_EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          SECRET_EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          SECRET_GAAN_SUPABASE_URL: ${{ secrets.GAAN_SUPABASE_URL }}
+          SECRET_GAAN_SUPABASE_KEY: ${{ secrets.GAAN_SUPABASE_KEY }}
+          SECRET_GAAN_YOUTUBE_API_KEY: ${{ secrets.GAAN_YOUTUBE_API_KEY }}
+        run: node .github/scripts/write-ci-env.mjs
+
+      - name: Generate iOS native project (Expo Prebuild)
+        run: |
+          npx expo prebuild --platform ios --clean --no-install
+          echo "export NODE_BINARY=$(command -v node)" > ios/.xcode.env
+          echo "export NODE_BINARY=$(command -v node)" > ios/.xcode.env.local
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: ios/Pods
+          key: ${{ runner.os }}-pods-${{ hashFiles('package-lock.json', 'app.config.ts', 'modules/gaan-audio/ios/GaanAudio.podspec') }}
+          restore-keys: |
+            ${{ runner.os }}-pods-
+
+      - name: Install CocoaPods dependencies
+        run: |
+          cd ios
+          pod install || pod install --repo-update
+
+      - name: Build iOS Release (.app)
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          export NODE_BINARY="$(command -v node)"
+          WORKSPACE=$(find ios -maxdepth 1 -name "*.xcworkspace" | head -n 1)
+          test -n "$WORKSPACE"
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          echo "Building iOS workspace=$WORKSPACE scheme=$SCHEME"
+          BUILD_CMD=(
+            xcodebuild
+            -workspace "$WORKSPACE"
+            -scheme "$SCHEME"
+            -configuration Release
+            -sdk iphoneos
+            -destination "generic/platform=iOS"
+            -derivedDataPath ios/build
+            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_REQUIRED=NO
+            CODE_SIGN_IDENTITY=""
+            DEVELOPMENT_TEAM=""
+            build
+          )
+          if command -v xcbeautify >/dev/null 2>&1; then
+            "${BUILD_CMD[@]}" | xcbeautify
+          else
+            "${BUILD_CMD[@]}"
+          fi
+
+      - name: Clean up .env
+        if: always()
+        run: rm -f .env
+
+      - name: Package and verify unsigned iOS IPA
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" -print -quit)
+          test -d "$APP_PATH"
+          test -f "$APP_PATH/Info.plist"
+          test -s "$APP_PATH/main.jsbundle" || {
+            echo "::error::Missing main.jsbundle inside built iOS .app!"
+            exit 1
+          }
+          mkdir -p dist/Payload
+          cp -R "$APP_PATH" dist/Payload/
+          VERSION="${{ needs.verify.outputs.version }}"
+          IPA="Gaan-iOS-${VERSION}-unsigned.ipa"
+          (cd dist && zip -qry "$IPA" Payload && rm -rf Payload && shasum -a 256 "$IPA" > "${IPA}.sha256")
+          ls -lh dist/
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaan-ios
+          path: |
+            dist/Gaan-iOS-*-unsigned.ipa
+            dist/Gaan-iOS-*-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: [verify, android, ios]
+    if: >-
+      !cancelled() &&
+      needs.verify.result == 'success' &&
+      (needs.android.result == 'success' || needs.android.result == 'skipped') &&
+      (needs.ios.result == 'success' || needs.ios.result == 'skipped') &&
+      (needs.android.result == 'success' || needs.ios.result == 'success') &&
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != ''))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets/
+
+      - name: Attach assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: release-assets/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

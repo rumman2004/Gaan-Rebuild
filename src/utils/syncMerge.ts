@@ -8,7 +8,7 @@ import {
   searchKey,
   deletionKey,
 } from "./deletionSync";
-import { stripLegacyAiKeyFields } from "./settingsPrivacy";
+import { stripRemovedAiSettings } from "./settingsPrivacy";
 
 type Envelope = { state?: Record<string, unknown>; version?: number } | null | unknown;
 
@@ -155,7 +155,7 @@ export function mergeRecentSearches(localPayload: Envelope, remotePayload: Envel
 export const DEVICE_SETTINGS_FIELDS = ["downloadDir", "localMusicFolder", "audioSinkId", "lyricsOffset", "closeToTray"] as const;
 
 export function stripDeviceSettings(payload: Envelope): { state: Record<string, unknown>; version: number } {
-  const state = stripLegacyAiKeyFields(stateOf(payload));
+  const state = stripRemovedAiSettings(stateOf(payload));
   const clean = { ...state };
   for (const f of DEVICE_SETTINGS_FIELDS) delete clean[f];
   return envelope(clean, Number((payload as any)?.version) || 0);
@@ -167,8 +167,9 @@ export function mergeSettings(
   localDevice: Record<string, unknown>
 ): { state: Record<string, unknown>; version: number } {
   const remote = stripDeviceSettings(remotePayload);
-  const local = stateOf(localPayload);
-  return envelope({ ...remote.state, ...local, ...localDevice }, mergedVersion(localPayload, remotePayload));
+  const local = stripRemovedAiSettings(stateOf(localPayload));
+  const merged = stripRemovedAiSettings({ ...remote.state, ...local, ...localDevice });
+  return envelope(merged, mergedVersion(localPayload, remotePayload));
 }
 
 export function mergeListeningHistory(localPayload: Envelope, remotePayload: Envelope): { state: Record<string, unknown>; version: number } {

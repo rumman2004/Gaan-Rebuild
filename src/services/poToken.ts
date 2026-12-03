@@ -134,7 +134,7 @@ async function fetchChallengeFromAttGet(): Promise<ChallengeData | undefined> {
   try {
     const res = await fetchWithTimeout("https://www.youtube.com/youtubei/v1/att/get?prettyPrint=false", {
       method: "POST",
-      headers: waaHeaders(),
+      headers: { ...waaHeaders(), "content-type": "application/json" },
       body: JSON.stringify({
         context: { client: { clientName: "WEB", clientVersion: "2.20260817.01.00" } },
         engagementType: "ENGAGEMENT_TYPE_UNBOUND",

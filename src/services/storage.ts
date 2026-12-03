@@ -7,7 +7,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import type { PersistStorage, StateStorage, StorageValue } from "zustand/middleware";
 import { SYNCED_STORES } from "../utils/config";
 import { sha256Bytes, utf8Encode, uuidV4 } from "../utils/crypto";
-import { stripLegacyAiKeysFromEnvelope } from "../utils/settingsPrivacy";
+import { stripRemovedAiSettingsFromEnvelope } from "../utils/settingsPrivacy";
 import { DEVICE_SETTINGS_FIELDS } from "../utils/syncMerge";
 
 const DATA_DIR_NAME = "gaan-data";
@@ -179,7 +179,7 @@ export function scrubLegacyAiSettingsCopies(): Promise<void> {
     await drainWrites();
     const dataDir = getDataDir();
     const scrubCopy = (value: unknown): { value: unknown; changed: boolean } => {
-      const clean = stripLegacyAiKeysFromEnvelope(value);
+      const clean = stripRemovedAiSettingsFromEnvelope(value);
       return { value: clean, changed: JSON.stringify(clean) !== JSON.stringify(value) };
     };
 
@@ -239,7 +239,7 @@ export function writeSyncLossBackup(name: string, data: unknown): void {
     const dir = getBackupsDir();
     if (!dir || data == null) return;
     const f = new File(dir, `${safeName(name)}.${Date.now()}.json`);
-    const snapshot = name === "settings" ? stripLegacyAiKeysFromEnvelope(data) : data;
+    const snapshot = name === "settings" ? stripRemovedAiSettingsFromEnvelope(data) : data;
     f.writeSync(JSON.stringify(snapshot));
   } catch {
     /* best effort */
