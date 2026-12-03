@@ -44,9 +44,15 @@ export function SeekBar({
   const activeRate = remote ? (playback.state?.playbackRate ?? 1) : playbackSpeed;
 
   const [dragValue, setDragValue] = useState<number | null>(null);
+  const dragValueRef = useRef<number | null>(null);
   const [showRemaining, setShowRemaining] = useState(false);
   const [trackWidth, setTrackWidth] = useState(1);
   const trackWidthRef = useRef(1);
+
+  const updateDragValue = (next: number | null) => {
+    dragValueRef.current = next;
+    setDragValue(next);
+  };
 
   const known = duration > 0;
   const max = known ? duration : 1;
@@ -107,21 +113,20 @@ export function SeekBar({
     .activeOffsetX([-3, 3])
     .onBegin((e) => {
       void Haptics.selectionAsync().catch(() => undefined);
-      setDragValue(valueAt(e.x));
+      updateDragValue(valueAt(e.x));
     })
     .onUpdate((e) => {
-      setDragValue(valueAt(e.x));
+      updateDragValue(valueAt(e.x));
     })
     .onEnd((e) => {
       const target = valueAt(e.x);
-      setDragValue(null);
+      updateDragValue(null);
       seek(Math.min(target, max));
     })
     .onFinalize(() => {
-      setDragValue((cur) => {
-        if (cur !== null) seek(Math.min(cur, max));
-        return null;
-      });
+      const pending = dragValueRef.current;
+      updateDragValue(null);
+      if (pending !== null) seek(Math.min(pending, max));
     });
 
   const tap = Gesture.Tap()
@@ -129,6 +134,7 @@ export function SeekBar({
     .enabled(known && !controlsDisabled)
     .onEnd((e) => {
       void Haptics.selectionAsync().catch(() => undefined);
+      updateDragValue(null);
       seek(Math.min(valueAt(e.x), max));
     });
 
