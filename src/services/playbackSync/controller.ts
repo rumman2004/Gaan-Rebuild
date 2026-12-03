@@ -130,7 +130,7 @@ async function applyState(
       error: null,
       blendInto: null,
       buffering: audible ? current.buffering : false,
-      duration: desired.queue[desired.index]?.duration ?? 0,
+      duration: desired.queue[desired.index]?.duration || (sameTrack ? current.duration : 0),
       seekNonce:
         current.seekNonce +
         (!sameTrack || Math.abs(current.position * 1000 - desired.positionMs) > 1200 ? 1 : 0),
