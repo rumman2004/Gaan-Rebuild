@@ -19,9 +19,11 @@ export interface SongCardProps {
   menu?: () => MenuItem[];
   size?: number;
   onPress?: () => void;
+  note?: string;
+  badge?: string;
 }
 
-export const SongCard = React.memo(function SongCard({ track, menu, size = 152, onPress }: SongCardProps) {
+export const SongCard = React.memo(function SongCard({ track, menu, size = 152, onPress, note, badge }: SongCardProps) {
   const theme = useTheme();
   const playTrack = usePlayer((s) => s.playTrack);
   const playback = useTrackPlayback(track.id);
@@ -48,6 +50,13 @@ export const SongCard = React.memo(function SongCard({ track, menu, size = 152, 
     >
       <View style={styles.artWrap}>
         <Artwork src={track.thumb} size={size} radius={RADII.md} iconSize={28} />
+        {badge ? (
+          <View style={[styles.badgePill, { backgroundColor: "rgba(0,0,0,0.68)" }]}>
+            <Text style={styles.badgeText} numberOfLines={1}>
+              {badge}
+            </Text>
+          </View>
+        ) : null}
         {playback === "playing" ? (
           <View style={[styles.eqBadge, { backgroundColor: theme.glassStrongBg, borderColor: theme.hairlineColor }]}>
             <EqBars size={13} />
@@ -67,6 +76,11 @@ export const SongCard = React.memo(function SongCard({ track, menu, size = 152, 
         <Text style={[styles.sub, { color: theme.inkDim }]} numberOfLines={1}>
           {track.artist}
         </Text>
+        {!!note && (
+          <Text style={[styles.note, { color: theme.accent }]} numberOfLines={1}>
+            {note}
+          </Text>
+        )}
       </View>
     </Pressable>
   );
@@ -109,5 +123,23 @@ const styles = StyleSheet.create({
   },
   sub: {
     fontSize: 12.5,
+  },
+  note: {
+    fontSize: 11,
+    fontWeight: "600",
+    marginTop: 1,
+  },
+  badgePill: {
+    position: "absolute",
+    top: 8,
+    left: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+  },
+  badgeText: {
+    color: "#ffffff",
+    fontSize: 10,
+    fontWeight: "700",
   },
 });

@@ -4,7 +4,9 @@
  */
 import React, { useMemo } from "react";
 import { reloadHomeFeed, useHomeFeed } from "../../services/recs/feed";
+import { useAIHomePicks } from "../../services/aiHomeCurator";
 import { useLibrary } from "../../store/library";
+import { useSettings } from "../../store/settings";
 import { useUI } from "../../store/ui";
 import type { SectionItem } from "../../services/recs/sections";
 import { HeroSection, type HeroItem } from "../hero";
@@ -54,6 +56,8 @@ export function HomeHeroSection({
   autoplayOnSelect?: boolean;
 }) {
   const { sections, profile } = useHomeFeed();
+  const aiPicks = useAIHomePicks((s) => s.picks);
+  const aiHomeEnabled = useSettings((s) => s.aiHomeRecs);
   const liked = useLibrary((s) => s.liked);
   const history = useLibrary((s) => s.history);
   const navigate = useUI((s) => s.navigate);
@@ -66,6 +70,20 @@ export function HomeHeroSection({
       seen.add(it.id);
       out.push(it);
     };
+
+    if (aiHomeEnabled && aiPicks.length > 0) {
+      for (const pick of aiPicks.slice(0, 2)) {
+        add({
+          id: `hero-track-${pick.track.id}`,
+          kind: "track",
+          title: pick.track.title,
+          subtitle: pick.reason ? `${pick.track.artist} · ${pick.reason}` : pick.track.artist,
+          badge: "AI Pick",
+          thumb: pick.track.thumb,
+          track: pick.track,
+        });
+      }
+    }
 
     const prioritizedIds = ["recommended-today", "new-from-your-artists", "your-mixes", "heavy-rotation", "jump-back-in"];
     for (const secId of prioritizedIds) {
@@ -137,7 +155,7 @@ export function HomeHeroSection({
     }
 
     return out;
-  }, [sections, liked, history]);
+  }, [sections, aiPicks, aiHomeEnabled, liked, history]);
 
   const isLoading = !profile && sections.length === 0 && heroItems.length === 0;
   if (!isLoading && heroItems.length === 0) return null;

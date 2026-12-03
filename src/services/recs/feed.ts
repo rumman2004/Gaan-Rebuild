@@ -11,6 +11,7 @@ import type { HomeShelf, PlaylistCard } from "../../types";
 import { FALLBACK_MOODS } from "../../utils/moods";
 import { coverRead } from "../../utils/palette";
 import { getCharts, getHome, getMoods } from "../musicService";
+import { curateHomePicks } from "../aiHomeCurator";
 import { storage } from "../storage";
 import { getArtistBundle, peekBundle, pruneBundles, useBundleCacheVersion, type ArtistBundle } from "./candidates";
 import { useTasteProfile, type ArtistSignal, type TasteProfile } from "./profile";
@@ -212,6 +213,7 @@ async function orchestrate(profile: TasteProfile, apply: (sections: HomeSection[
       ...yourHome(),
     })
   );
+  void curateHomePicks(profile);
 }
 
 function yourHome(): { taps: Record<string, number>; hidden: Set<string> } {
@@ -285,6 +287,7 @@ export function useHomeFeed(): { sections: HomeSection[]; profile: TasteProfile 
             ...yourHome(),
           })
         );
+        void curateHomePicks(profile);
       });
       return;
     }

@@ -5,6 +5,7 @@
 import React, { useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { reloadHomeFeed } from "../services/recs/feed";
+import { curateHomePicks } from "../services/aiHomeCurator";
 import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { useDynamicTheme } from "../theme";
 import {
@@ -57,6 +58,7 @@ export function HomeScreen() {
     setRefreshing(true);
     invalidateTrendingCache();
     reloadHomeFeed();
+    void curateHomePicks(null, { force: true });
     setRefreshSignal((n) => n + 1);
     setTimeout(() => setRefreshing(false), 750);
   };

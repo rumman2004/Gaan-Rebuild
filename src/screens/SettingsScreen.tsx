@@ -116,7 +116,13 @@ import {
   signOut,
 } from "../services/auth";
 import { getLocalLibrary, pickAndAddFolder, scanLibrary } from "../services/localLibrary";
-import { testAiKey } from "../services/aiRecs";
+import {
+  NVIDIA_FREE_MODELS,
+  OPENROUTER_FREE_MODELS,
+  testAiKey,
+  type SupportedAiProvider,
+} from "../services/aiRecs";
+import { curateHomePicks } from "../services/aiHomeCurator";
 import { wallCovers } from "../utils/collection";
 import { displayNameProblem, normalizeDisplayName } from "../utils/accountValidators";
 import { MATCH_LANGUAGES } from "../utils/trackMatch";
@@ -750,14 +756,6 @@ function PlaybackPane() {
   );
 }
 
-const AI_PROVIDER_OPTIONS = [
-  { id: "auto" as const,   label: "Auto Cascade",    note: "Automatically picks fastest available provider", icon: Cpu },
-  { id: "groq" as const,   label: "Groq (LPU)",      note: "Ultra-fast sub-second inference",                icon: Zap },
-  { id: "gemini" as const, label: "Google Gemini",   note: "Gemini 2.5 Flash music analysis",               icon: Sparkles },
-  { id: "cohere" as const, label: "Cohere",          note: "Command-R natural language understanding",       icon: AudioLines },
-  { id: "openai" as const, label: "Custom OpenAI",   note: "xingchiapi / OpenAI gateway",                   icon: Bot },
-];
-
 function APIKeyRow({
   icon: Icon,
   title,
@@ -822,24 +820,31 @@ function APIKeyRow({
 }
 
 function AIPane() {
-  const aiProvider    = useSettings((s) => s.aiProvider);
-  const geminiApiKey  = useSettings((s) => s.geminiApiKey);
-  const groqApiKey    = useSettings((s) => s.groqApiKey);
-  const cohereApiKey  = useSettings((s) => s.cohereApiKey);
-  const openaiApiKey  = useSettings((s) => s.openaiApiKey);
-  const openaiBaseUrl = useSettings((s) => s.openaiBaseUrl);
-  const openaiModel   = useSettings((s) => s.openaiModel);
-  const aiSmartShuffle = useSettings((s) => s.aiSmartShuffle);
+  const aiProvider       = useSettings((s) => s.aiProvider);
+  const geminiApiKey     = useSettings((s) => s.geminiApiKey);
+  const groqApiKey       = useSettings((s) => s.groqApiKey);
+  const nvidiaApiKey     = useSettings((s) => s.nvidiaApiKey);
+  const nvidiaModel      = useSettings((s) => s.nvidiaModel);
+  const openrouterApiKey = useSettings((s) => s.openrouterApiKey);
+  const openrouterModel  = useSettings((s) => s.openrouterModel);
+  const cohereApiKey     = useSettings((s) => s.cohereApiKey);
+  const openaiApiKey     = useSettings((s) => s.openaiApiKey);
+  const openaiBaseUrl    = useSettings((s) => s.openaiBaseUrl);
+  const openaiModel      = useSettings((s) => s.openaiModel);
+  const aiSmartShuffle   = useSettings((s) => s.aiSmartShuffle);
+  const aiHomeRecs       = useSettings((s) => s.aiHomeRecs);
   const st = useSettings.getState();
   const toast = useUI((s) => s.toast);
 
-  const [testingGroq, setTestingGroq]     = useState(false);
-  const [testingGemini, setTestingGemini] = useState(false);
-  const [testingCohere, setTestingCohere] = useState(false);
-  const [testingOpenAI, setTestingOpenAI] = useState(false);
+  const [testingGroq, setTestingGroq]             = useState(false);
+  const [testingGemini, setTestingGemini]         = useState(false);
+  const [testingNvidia, setTestingNvidia]         = useState(false);
+  const [testingOpenRouter, setTestingOpenRouter] = useState(false);
+  const [testingCohere, setTestingCohere]         = useState(false);
+  const [testingOpenAI, setTestingOpenAI]         = useState(false);
 
   const doTest = async (
-    provider: "groq" | "gemini" | "cohere" | "openai",
+    provider: SupportedAiProvider,
     key: string,
     setTesting: (v: boolean) => void,
     opts?: { baseUrl?: string; model?: string }
@@ -851,11 +856,19 @@ function AIPane() {
     toast(res.message, res.ok ? "success" : "error");
   };
 
-  const currentAi = AI_PROVIDER_OPTIONS.find((p) => p.id === aiProvider) ?? AI_PROVIDER_OPTIONS[0];
-
   return (
     <>
-      <Card title="Smart Recommendations & Shuffle">
+      <Card title="Smart Recommendations & Home AI">
+        <ToggleRow
+          icon={Sparkles}
+          title="AI Home Recommendations"
+          note="Uses Gemini, NVIDIA NIM, OpenRouter, Groq & your listening taste to curate daily Home picks"
+          value={aiHomeRecs}
+          onValueChange={(v) => {
+            st.setAiHomeRecs(v);
+            if (v) void curateHomePicks(null, { force: true });
+          }}
+        />
         <ToggleRow
           icon={Sparkles}
           title="AI Enhanced Queue & Shuffle"
@@ -866,11 +879,102 @@ function AIPane() {
         <ChoiceRow
           icon={SlidersHorizontal}
           title="Active AI Provider"
-          note="Choose which AI model to prioritize"
+          note="Choose which AI model to prioritize first"
           value={aiProvider}
-          options={["auto", "groq", "gemini", "cohere", "openai"]}
-          labels={{ auto: "Auto Cascade", groq: "Groq (LPU)", gemini: "Google Gemini", cohere: "Cohere", openai: "Custom OpenAI" }}
+          options={["auto", "gemini", "nvidia", "openrouter", "groq", "cohere", "openai"]}
+          labels={{
+            auto: "Auto Cascade",
+            gemini: "Google Gemini",
+            nvidia: "NVIDIA NIM Free",
+            openrouter: "OpenRouter Free",
+            groq: "Groq (LPU)",
+            cohere: "Cohere",
+            openai: "Custom OpenAI",
+          }}
           onChange={st.setAiProvider}
+        />
+        <SettingRow
+          icon={RefreshCw}
+          title="Refresh Home AI Picks now"
+          note="Re-generate curated Home tracks using your current keys & taste"
+          onPress={() => {
+            void curateHomePicks(null, { force: true });
+            toast("Refreshing Home AI suggestions…", "info");
+          }}
+        />
+      </Card>
+
+      <Card title="Google Gemini API">
+        <APIKeyRow
+          icon={Sparkles}
+          title="Gemini API Key"
+          note="Models: gemini-2.5-flash & gemini-2.0-flash"
+          value={geminiApiKey}
+          placeholder="AIzaSy…"
+          onChangeText={st.setGeminiApiKey}
+          onTest={() => void doTest("gemini", geminiApiKey, setTestingGemini)}
+          testing={testingGemini}
+        />
+      </Card>
+
+      <Card
+        title="NVIDIA NIM (Free Developer API)"
+        note="Free API keys from build.nvidia.com (Llama 3.3 70B, Qwen 2.5 72B, Nemotron 70B)."
+      >
+        <ChoiceRow
+          icon={Cpu}
+          title="NVIDIA Model"
+          note="Primary free model before fallback"
+          value={NVIDIA_FREE_MODELS.includes(nvidiaModel as (typeof NVIDIA_FREE_MODELS)[number]) ? (nvidiaModel as (typeof NVIDIA_FREE_MODELS)[number]) : NVIDIA_FREE_MODELS[0]}
+          options={[...NVIDIA_FREE_MODELS]}
+          labels={{
+            "meta/llama-3.3-70b-instruct": "Llama 3.3 70B",
+            "qwen/qwen2.5-72b-instruct": "Qwen 2.5 72B",
+            "nvidia/llama-3.1-nemotron-70b-instruct": "Nemotron 70B",
+          }}
+          onChange={st.setNvidiaModel}
+        />
+        <APIKeyRow
+          icon={Cpu}
+          title="NVIDIA API Key"
+          note="nvapi-… key from build.nvidia.com"
+          value={nvidiaApiKey}
+          placeholder="nvapi-…"
+          onChangeText={st.setNvidiaApiKey}
+          onTest={() => void doTest("nvidia", nvidiaApiKey, setTestingNvidia, { model: nvidiaModel })}
+          testing={testingNvidia}
+        />
+      </Card>
+
+      <Card
+        title="OpenRouter (Free Models Cascade)"
+        note="Uses free-tier :free models from openrouter.ai and cascades automatically on rate limits."
+      >
+        <ChoiceRow
+          icon={Globe}
+          title="OpenRouter Free Model"
+          note="Select auto-router or a specific free model"
+          value={OPENROUTER_FREE_MODELS.includes(openrouterModel as (typeof OPENROUTER_FREE_MODELS)[number]) ? (openrouterModel as (typeof OPENROUTER_FREE_MODELS)[number]) : OPENROUTER_FREE_MODELS[0]}
+          options={[...OPENROUTER_FREE_MODELS]}
+          labels={{
+            "openrouter/free": "Auto Free Router",
+            "google/gemini-2.0-flash-exp:free": "Gemini 2.0 Flash (Free)",
+            "meta-llama/llama-3.3-70b-instruct:free": "Llama 3.3 70B (Free)",
+            "deepseek/deepseek-chat-v3-0324:free": "DeepSeek V3 (Free)",
+            "qwen/qwen3-32b:free": "Qwen 3 32B (Free)",
+            "mistralai/mistral-small-3.1-24b-instruct:free": "Mistral Small 3.1 (Free)",
+          }}
+          onChange={st.setOpenrouterModel}
+        />
+        <APIKeyRow
+          icon={Globe}
+          title="OpenRouter API Key"
+          note="sk-or-v1-… key from openrouter.ai"
+          value={openrouterApiKey}
+          placeholder="sk-or-v1-…"
+          onChangeText={st.setOpenrouterApiKey}
+          onTest={() => void doTest("openrouter", openrouterApiKey, setTestingOpenRouter, { model: openrouterModel })}
+          testing={testingOpenRouter}
         />
       </Card>
 
@@ -878,25 +982,12 @@ function AIPane() {
         <APIKeyRow
           icon={Zap}
           title="Groq API Key"
-          note="Model: openai/gpt-oss-120b & qwen/qwen3.8-27b"
+          note="Model: openai/gpt-oss-120b"
           value={groqApiKey}
           placeholder="gsk_…"
           onChangeText={st.setGroqApiKey}
           onTest={() => void doTest("groq", groqApiKey, setTestingGroq)}
           testing={testingGroq}
-        />
-      </Card>
-
-      <Card title="Google Gemini API">
-        <APIKeyRow
-          icon={Cpu}
-          title="Gemini API Key"
-          note="Powers Smart Shuffle, vibe analysis, and playlist recommendations"
-          value={geminiApiKey}
-          placeholder="AIzaSy…"
-          onChangeText={st.setGeminiApiKey}
-          onTest={() => void doTest("gemini", geminiApiKey, setTestingGemini)}
-          testing={testingGemini}
         />
       </Card>
 

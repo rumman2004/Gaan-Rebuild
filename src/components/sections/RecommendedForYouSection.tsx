@@ -1,24 +1,32 @@
 /**
- * RecommendedForYouSection — personalized tracks & mixes computed from real listening history,
- * likes, and artist/genre affinity in useHomeFeed().
+ * RecommendedForYouSection — combines AI Home Curator suggestions (Gemini, Groq, NVIDIA NIM,
+ * OpenRouter free models, Cohere, OpenAI) with personalized listening-history mixes & fallback shelves.
  */
 import React, { useMemo } from "react";
-import { StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import * as Haptics from "expo-haptics";
+import { RefreshCw, Sparkles } from "lucide-react-native";
+import { aiProviderBadgeLabel, curateHomePicks, useAIHomePicks } from "../../services/aiHomeCurator";
+import { hasConfiguredAiProvider } from "../../services/aiRecs";
 import { reloadHomeFeed, useHomeFeed } from "../../services/recs/feed";
 import type { SectionItem } from "../../services/recs/sections";
+import { useSettings } from "../../store/settings";
 import { useUI } from "../../store/ui";
-import { SPACING } from "../../theme";
+import { RADII, SPACING, useTheme } from "../../theme";
 import { AlbumCard, ArtistCard, PlaylistCard, SongCard } from "../cards/index";
 import { SectionHeader } from "../layout/SectionHeader";
 import { homeTrackMenu, MixCard, RadioCard, SideCard } from "../recCards";
 import { HorizontalShelf } from "./HorizontalShelf";
 
 type RecShelfEntry =
-  | SectionItem
+  | (SectionItem & { note?: string; badge?: string })
   | { style: "yt-playlist"; id: string; playlist: NonNullable<import("../../types").HomeItem["playlist"]> };
 
 export function RecommendedForYouSection() {
+  const theme = useTheme();
   const { sections, profile } = useHomeFeed();
+  const aiHome = useAIHomePicks();
+  const aiHomeEnabled = useSettings((s) => s.aiHomeRecs);
   const navigate = useUI((s) => s.navigate);
 
   const todaySec = useMemo(() => sections.find((s) => s.id === "recommended-today"), [sections]);
@@ -26,12 +34,36 @@ export function RecommendedForYouSection() {
   const dustSec = useMemo(() => sections.find((s) => s.id === "dust-off"), [sections]);
 
   const items = useMemo<RecShelfEntry[]>(() => {
-    const base: RecShelfEntry[] = [
+    const out: RecShelfEntry[] = [];
+    const seenIds = new Set<string>();
+
+    if (aiHomeEnabled && aiHome.picks.length > 0) {
+      for (const p of aiHome.picks) {
+        if (!p.track?.id || seenIds.has(p.track.id)) continue;
+        seenIds.add(p.track.id);
+        out.push({
+          style: "track",
+          track: p.track,
+          note: p.reason,
+          badge: "AI Pick",
+        });
+      }
+    }
+
+    const base: SectionItem[] = [
       ...(todaySec?.items ?? []),
       ...(mixesSec?.items ?? []),
       ...(dustSec?.items ?? []),
     ];
-    if (base.length > 0) return base.slice(0, 18);
+    for (const it of base) {
+      if (it.style === "track") {
+        if (seenIds.has(it.track.id)) continue;
+        seenIds.add(it.track.id);
+      }
+      out.push(it);
+      if (out.length >= 20) break;
+    }
+    if (out.length > 0) return out;
 
     // Cold-start fallback from real YTM home feed items
     const ytFallback: RecShelfEntry[] = [];
@@ -49,17 +81,55 @@ export function RecommendedForYouSection() {
       if (ytFallback.length >= 16) break;
     }
     return ytFallback;
-  }, [todaySec, mixesSec, dustSec, sections]);
+  }, [aiHomeEnabled, aiHome.picks, todaySec, mixesSec, dustSec, sections]);
 
-  const loading = !profile && sections.length === 0;
+  const loading = !profile && sections.length === 0 && items.length === 0;
   if (!loading && items.length === 0) return null;
+
+  const badgeLabel = aiProviderBadgeLabel(aiHome.provider);
+  const canRefreshAi = aiHomeEnabled && hasConfiguredAiProvider();
+  const title =
+    aiHomeEnabled && aiHome.picks.length > 0 && aiHome.headline
+      ? aiHome.headline
+      : todaySec?.title ?? "Recommended for you";
+  const subtitle =
+    aiHomeEnabled && aiHome.picks.length > 0 && aiHome.subtitle
+      ? aiHome.subtitle
+      : todaySec?.subtitle ?? "Tailored to your listening taste";
 
   return (
     <View style={styles.section}>
       <SectionHeader
-        title={todaySec?.title ?? "Recommended for you"}
-        subtitle={todaySec?.subtitle ?? "Tailored to your listening taste"}
-        onSeeAll={() => navigate({ name: "explore" })}
+        title={title}
+        subtitle={subtitle}
+        rightSlot={
+          canRefreshAi ? (
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                void curateHomePicks(profile, { force: true });
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Refresh AI recommendations"
+              style={[
+                styles.aiBadge,
+                { backgroundColor: theme.elevated, borderColor: theme.hairlineColor },
+              ]}
+            >
+              {aiHome.loading ? (
+                <ActivityIndicator size="small" color={theme.accent} />
+              ) : (
+                <Sparkles size={12} color={theme.accent} />
+              )}
+              <Text style={[styles.aiBadgeText, { color: theme.inkHi }]} numberOfLines={1}>
+                {badgeLabel ?? "AI Mix"}
+              </Text>
+              <RefreshCw size={11} color={theme.inkDim} />
+            </Pressable>
+          ) : undefined
+        }
+        onSeeAll={canRefreshAi ? undefined : () => navigate({ name: "explore" })}
       />
       <HorizontalShelf
         data={items}
@@ -75,7 +145,14 @@ export function RecommendedForYouSection() {
         renderItem={({ item }) => {
           switch (item.style) {
             case "track":
-              return <SongCard track={item.track} menu={() => homeTrackMenu(item.track)} />;
+              return (
+                <SongCard
+                  track={item.track}
+                  note={"note" in item ? item.note : undefined}
+                  badge={"badge" in item ? item.badge : undefined}
+                  menu={() => homeTrackMenu(item.track)}
+                />
+              );
             case "album":
               return <AlbumCard album={item.album} />;
             case "artist":
@@ -100,5 +177,20 @@ export function RecommendedForYouSection() {
 const styles = StyleSheet.create({
   section: {
     marginBottom: SPACING.xl,
+  },
+  aiBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    minHeight: 30,
+  },
+  aiBadgeText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    maxWidth: 110,
   },
 });

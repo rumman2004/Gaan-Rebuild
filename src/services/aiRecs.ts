@@ -2,19 +2,20 @@
  * AI Music Recommendations & Smart Queue Shuffle
  *
  * Multi-tier recommendation architecture:
- *  - Tier 1 (AI): Groq, Google Gemini, Cohere, or Custom OpenAI (xingchiapi)
+ *  - Tier 1 (AI Cascade): Groq, Google Gemini, NVIDIA NIM (Free API),
+ *    OpenRouter (Free Models Cascade), Cohere, Custom OpenAI gateway
  *  - Tier 2 (Free API Fallback): iTunes free music recommendation endpoints
  *  - Tier 3 (Engine Fallback): Native YouTube Music Radio (getRadio)
- *
- * All suggestions resolve to playable Track objects via the native bridge.
- * If any tier fails or times out, the engine falls back gracefully without
- * crashing or interrupting playback.
  */
 
 import {
   useSettings,
   ENV_GEMINI_KEY,
   ENV_GROQ_KEY,
+  ENV_NVIDIA_KEY,
+  ENV_NVIDIA_MODEL,
+  ENV_OPENROUTER_KEY,
+  ENV_OPENROUTER_MODEL,
   ENV_COHERE_KEY,
   ENV_OPENAI_KEY,
   ENV_OPENAI_BASE,
@@ -29,14 +30,189 @@ export interface AISongSuggestion {
   title: string;
   artist: string;
   reason?: string;
+  mood?: string;
 }
 
-export type SupportedAiProvider = "gemini" | "groq" | "cohere" | "openai";
+export type SupportedAiProvider =
+  | "gemini"
+  | "groq"
+  | "nvidia"
+  | "openrouter"
+  | "cohere"
+  | "openai";
+
+export const NVIDIA_FREE_MODELS = [
+  "meta/llama-3.3-70b-instruct",
+  "qwen/qwen2.5-72b-instruct",
+  "nvidia/llama-3.1-nemotron-70b-instruct",
+] as const;
+
+export const OPENROUTER_FREE_MODELS = [
+  "openrouter/free",
+  "google/gemini-2.0-flash-exp:free",
+  "meta-llama/llama-3.3-70b-instruct:free",
+  "deepseek/deepseek-chat-v3-0324:free",
+  "qwen/qwen3-32b:free",
+  "mistralai/mistral-small-3.1-24b-instruct:free",
+] as const;
+
+export const PROVIDER_DISPLAY_LABEL: Record<SupportedAiProvider, string> = {
+  gemini: "Gemini 2.5",
+  groq: "Groq LPU",
+  nvidia: "NVIDIA NIM",
+  openrouter: "OpenRouter Free",
+  cohere: "Cohere",
+  openai: "Custom AI",
+};
+
+const OPENROUTER_HEADERS: Record<string, string> = {
+  "HTTP-Referer": "https://gaan.app",
+  "X-Title": "GAAN Music",
+};
 
 function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 8000): Promise<Response> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   return fetch(url, { ...init, signal: ctrl.signal }).finally(() => clearTimeout(timer));
+}
+
+/** Strips <think> reasoning traces & markdown fences before extracting valid JSON. */
+export function extractJsonPayload<T = unknown>(raw: string): T {
+  const cleaned = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/```(?:json)?/gi, "")
+    .replace(/```/g, "")
+    .trim();
+
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const objMatch = cleaned.match(/\{[\s\S]*\}/);
+    const arrMatch = cleaned.match(/\[[\s\S]*\]/);
+    const slice =
+      objMatch && arrMatch
+        ? (objMatch.index ?? Infinity) <= (arrMatch.index ?? Infinity)
+          ? objMatch[0]
+          : arrMatch[0]
+        : objMatch?.[0] ?? arrMatch?.[0];
+    if (!slice) throw new Error("No JSON payload found in AI response");
+    return JSON.parse(slice) as T;
+  }
+}
+
+function normalizeSuggestions(parsed: unknown): AISongSuggestion[] {
+  const record = parsed as Record<string, unknown> | null;
+  const arr = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(record?.songs)
+    ? record.songs
+    : Array.isArray(record?.recommendations)
+    ? record.recommendations
+    : [];
+
+  return arr
+    .map((item: unknown) => {
+      const row = (item ?? {}) as Record<string, unknown>;
+      return {
+        title: String(row.title ?? row.song ?? "").trim(),
+        artist: String(row.artist ?? "").trim(),
+        ...(typeof row.reason === "string" && row.reason.trim()
+          ? { reason: row.reason.trim() }
+          : {}),
+        ...(typeof row.mood === "string" && row.mood.trim()
+          ? { mood: row.mood.trim() }
+          : {}),
+      };
+    })
+    .filter((s) => s.title.length > 0 && s.artist.length > 0);
+}
+
+function providerKey(provider: SupportedAiProvider): string {
+  const s = useSettings.getState();
+  switch (provider) {
+    case "gemini":
+      return (s.geminiApiKey || ENV_GEMINI_KEY).trim();
+    case "groq":
+      return (s.groqApiKey || ENV_GROQ_KEY).trim();
+    case "nvidia":
+      return (s.nvidiaApiKey || ENV_NVIDIA_KEY).trim();
+    case "openrouter":
+      return (s.openrouterApiKey || ENV_OPENROUTER_KEY).trim();
+    case "cohere":
+      return (s.cohereApiKey || ENV_COHERE_KEY).trim();
+    case "openai":
+      return (s.openaiApiKey || ENV_OPENAI_KEY).trim();
+  }
+}
+
+export function activeAiProviders(): SupportedAiProvider[] {
+  const order: SupportedAiProvider[] = [
+    "groq",
+    "gemini",
+    "nvidia",
+    "openrouter",
+    "cohere",
+    "openai",
+  ];
+  const preferred = useSettings.getState().aiProvider;
+  const sorted =
+    preferred !== "auto" && order.includes(preferred)
+      ? [preferred, ...order.filter((p) => p !== preferred)]
+      : order;
+  return sorted.filter((p) => providerKey(p).length > 0);
+}
+
+export function hasConfiguredAiProvider(): boolean {
+  return activeAiProviders().length > 0;
+}
+
+/** Shared helper for OpenAI-compatible chat completions (Groq, NVIDIA NIM, OpenRouter, Custom OpenAI). */
+async function queryChatCompletions<T>(opts: {
+  endpoint: string;
+  apiKey: string;
+  model: string;
+  systemPrompt: string;
+  userPrompt: string;
+  extraHeaders?: Record<string, string>;
+  timeoutMs?: number;
+  jsonMode?: boolean;
+  temperature?: number;
+}): Promise<T> {
+  const body: Record<string, unknown> = {
+    model: opts.model,
+    messages: [
+      { role: "system", content: opts.systemPrompt },
+      { role: "user", content: opts.userPrompt },
+    ],
+    temperature: opts.temperature ?? 0.7,
+  };
+  if (opts.jsonMode !== false) {
+    body.response_format = { type: "json_object" };
+  }
+
+  const res = await fetchWithTimeout(
+    opts.endpoint,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${opts.apiKey.trim()}`,
+        "Content-Type": "application/json",
+        ...opts.extraHeaders,
+      },
+      body: JSON.stringify(body),
+    },
+    opts.timeoutMs ?? 9000
+  );
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status}: ${errText.slice(0, 180)}`);
+  }
+
+  const json = await res.json();
+  const content = String(json?.choices?.[0]?.message?.content ?? "").trim();
+  if (!content) throw new Error("Empty model response");
+  return extractJsonPayload<T>(content);
 }
 
 /** Test an AI key to give instant feedback in Settings */
@@ -46,30 +222,24 @@ export async function testAiKey(
   extraOptions?: { baseUrl?: string; model?: string }
 ): Promise<{ ok: boolean; message: string }> {
   const settings = useSettings.getState();
-  const rawKey =
-    overrideKey !== undefined
-      ? overrideKey
-      : provider === "gemini"
-        ? settings.geminiApiKey || ENV_GEMINI_KEY
-        : provider === "groq"
-          ? settings.groqApiKey || ENV_GROQ_KEY
-          : provider === "cohere"
-            ? settings.cohereApiKey || ENV_COHERE_KEY
-            : settings.openaiApiKey || ENV_OPENAI_KEY;
-  const key = rawKey.trim();
+  const key = (overrideKey !== undefined ? overrideKey : providerKey(provider)).trim();
 
   if (!key) return { ok: false, message: "Please enter an API key." };
 
   try {
     if (provider === "gemini") {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`;
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: "Say 'OK' if you can read this." }] }],
-        }),
-      });
+      const res = await fetchWithTimeout(
+        url,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: "Say 'OK' if you can read this." }] }],
+          }),
+        },
+        8000
+      );
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
         const msg = errorData?.error?.message || `HTTP ${res.status}`;
@@ -79,18 +249,19 @@ export async function testAiKey(
     }
 
     if (provider === "groq") {
-      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${key}`,
-          "Content-Type": "application/json",
+      const res = await fetchWithTimeout(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: "openai/gpt-oss-120b",
+            messages: [{ role: "user", content: "Say OK" }],
+            max_tokens: 10,
+          }),
         },
-        body: JSON.stringify({
-          model: "openai/gpt-oss-120b",
-          messages: [{ role: "user", content: "Say OK" }],
-          max_tokens: 10,
-        }),
-      });
+        8000
+      );
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
         const msg = errorData?.error?.message || `HTTP ${res.status}`;
@@ -99,19 +270,70 @@ export async function testAiKey(
       return { ok: true, message: "Groq (Ultra-Fast LPU) verified successfully." };
     }
 
-    if (provider === "cohere") {
-      const res = await fetch("https://api.cohere.com/v2/chat", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${key}`,
-          "Content-Type": "application/json",
+    if (provider === "nvidia") {
+      const model = (extraOptions?.model || settings.nvidiaModel || ENV_NVIDIA_MODEL).trim();
+      const res = await fetchWithTimeout(
+        "https://integrate.api.nvidia.com/v1/chat/completions",
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: "user", content: "Say OK" }],
+            max_tokens: 10,
+          }),
         },
-        body: JSON.stringify({
-          model: "command-r7b-12-2024",
-          messages: [{ role: "user", content: "Say OK" }],
-          max_tokens: 10,
-        }),
-      });
+        10000
+      );
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        const msg = errorData?.detail || errorData?.error?.message || `HTTP ${res.status}`;
+        return { ok: false, message: `NVIDIA NIM error: ${msg}` };
+      }
+      return { ok: true, message: `NVIDIA NIM (${model}) verified successfully.` };
+    }
+
+    if (provider === "openrouter") {
+      const model = (extraOptions?.model || settings.openrouterModel || ENV_OPENROUTER_MODEL).trim();
+      const res = await fetchWithTimeout(
+        "https://openrouter.ai/api/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${key}`,
+            "Content-Type": "application/json",
+            ...OPENROUTER_HEADERS,
+          },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: "user", content: "Say OK" }],
+            max_tokens: 10,
+          }),
+        },
+        10000
+      );
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        const msg = errorData?.error?.message || `HTTP ${res.status}`;
+        return { ok: false, message: `OpenRouter error: ${msg}` };
+      }
+      return { ok: true, message: `OpenRouter (${model}) verified successfully.` };
+    }
+
+    if (provider === "cohere") {
+      const res = await fetchWithTimeout(
+        "https://api.cohere.com/v2/chat",
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: "command-r7b-12-2024",
+            messages: [{ role: "user", content: "Say OK" }],
+            max_tokens: 10,
+          }),
+        },
+        8000
+      );
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
         const msg = errorData?.message || `HTTP ${res.status}`;
@@ -120,7 +342,6 @@ export async function testAiKey(
       return { ok: true, message: "Cohere Command-R verified successfully." };
     }
 
-    // OpenAI / Custom Endpoint (xingchiapi)
     const baseUrl = (extraOptions?.baseUrl || settings.openaiBaseUrl || ENV_OPENAI_BASE).replace(/\/+$/, "");
     const isXingchi = baseUrl.includes("xingchiapi.com");
     const headers: Record<string, string> = {
@@ -131,9 +352,7 @@ export async function testAiKey(
       headers["x-openai-actor-authorization"] = "local-image-extension";
       headers["User-Agent"] = "Codex CLI";
     }
-
-    const testUrl = `${baseUrl}/models`;
-    const res = await fetch(testUrl, { headers });
+    const res = await fetchWithTimeout(`${baseUrl}/models`, { headers }, 8000);
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
       const msg = errData?.error?.message || `HTTP ${res.status}`;
@@ -148,245 +367,226 @@ export async function testAiKey(
   }
 }
 
-/** Ask Gemini API with a structured prompt */
-async function queryGeminiPrompt(prompt: string, apiKey: string): Promise<AISongSuggestion[]> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey.trim()}`;
-  const res = await fetchWithTimeout(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.7,
-        responseMimeType: "application/json",
-      },
-    }),
-  }, 7000);
-
-  if (!res.ok) throw new Error(`Gemini status ${res.status}`);
-  const json = await res.json();
-  const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) return [];
-
-  const parsed = JSON.parse(text);
-  const arr = Array.isArray(parsed) ? parsed : parsed.songs || parsed.recommendations || [];
-  return arr
-    .map((item: any) => ({
-      title: String(item.title || item.song || "").trim(),
-      artist: String(item.artist || "").trim(),
-    }))
-    .filter((s: any) => s.title && s.artist);
-}
-
-/** Ask Groq for lightning-fast music recommendations */
-async function queryGroqPrompt(prompt: string, apiKey: string): Promise<AISongSuggestion[]> {
-  const res = await fetchWithTimeout("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey.trim()}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: "openai/gpt-oss-120b",
-      response_format: { type: "json_object" },
-      messages: [
+async function queryGeminiJson<T>(systemPrompt: string, userPrompt: string, apiKey: string): Promise<{ data: T; model: string }> {
+  const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
+  let lastErr: unknown;
+  for (const model of models) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`;
+      const res = await fetchWithTimeout(
+        url,
         {
-          role: "system",
-          content: 'You are an expert music curator. Respond with JSON: {"songs": [{"title": "Song Title", "artist": "Artist Name"}]}',
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ parts: [{ text: userPrompt }] }],
+            generationConfig: {
+              temperature: 0.75,
+              responseMimeType: "application/json",
+            },
+          }),
         },
-        { role: "user", content: prompt },
-      ],
-      temperature: 0.7,
-    }),
-  }, 6000);
-
-  if (!res.ok) throw new Error(`Groq status ${res.status}`);
-  const json = await res.json();
-  const content = json.choices?.[0]?.message?.content;
-  if (!content) return [];
-
-  const parsed = JSON.parse(content);
-  const arr = Array.isArray(parsed) ? parsed : parsed.songs || parsed.recommendations || [];
-  return arr
-    .map((item: any) => ({
-      title: String(item.title || item.song || "").trim(),
-      artist: String(item.artist || "").trim(),
-    }))
-    .filter((s: any) => s.title && s.artist);
+        9000
+      );
+      if (!res.ok) throw new Error(`Gemini ${model} status ${res.status}`);
+      const json = await res.json();
+      const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) throw new Error(`Gemini ${model} empty response`);
+      return { data: extractJsonPayload<T>(text), model };
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr ?? new Error("Gemini failed");
 }
 
-/** Ask Cohere for intelligent music suggestions */
-async function queryCoherePrompt(prompt: string, apiKey: string): Promise<AISongSuggestion[]> {
-  const res = await fetchWithTimeout("https://api.cohere.com/v2/chat", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey.trim()}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: "command-r7b-12-2024",
-      response_format: { type: "json_object" },
-      messages: [
-        {
-          role: "system",
-          content: 'You are an expert music curator. Respond with JSON: {"songs": [{"title": "Song Title", "artist": "Artist Name"}]}',
-        },
-        { role: "user", content: prompt },
-      ],
-    }),
-  }, 7000);
-
-  if (!res.ok) throw new Error(`Cohere status ${res.status}`);
-  const json = await res.json();
-  const text = json.message?.content?.[0]?.text;
-  if (!text) return [];
-
-  const parsed = JSON.parse(text);
-  const arr = Array.isArray(parsed) ? parsed : parsed.songs || parsed.recommendations || [];
-  return arr
-    .map((item: any) => ({
-      title: String(item.title || item.song || "").trim(),
-      artist: String(item.artist || "").trim(),
-    }))
-    .filter((s: any) => s.title && s.artist);
-}
-
-/** Ask OpenAI / Custom endpoint for complementary songs */
-async function queryOpenAIPrompt(
-  prompt: string,
+async function queryOpenAIJson<T>(
+  systemPrompt: string,
+  userPrompt: string,
   apiKey: string,
   baseUrl: string,
   model: string
-): Promise<AISongSuggestion[]> {
+): Promise<{ data: T; model: string }> {
   const cleanBase = baseUrl.replace(/\/+$/, "");
   const isXingchi = cleanBase.includes("xingchiapi.com");
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${apiKey.trim()}`,
-    "Content-Type": "application/json",
-  };
   if (isXingchi) {
-    headers["x-openai-actor-authorization"] = "local-image-extension";
-    headers["User-Agent"] = "Codex CLI";
-  }
-
-  // xingchiapi has disabled /v1/chat/completions in favor of /v1/responses (Responses API)
-  if (isXingchi) {
-    const res = await fetchWithTimeout(`${cleanBase}/responses`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        model: model || "gpt-6.1-sol",
-        input: `You are an expert music curator. Recommend complementary tracks. Format response ONLY as valid JSON: {"songs":[{"title":"Song Title","artist":"Artist Name"}]}.\n\nRequest: ${prompt}`,
-      }),
-    }, 14000);
-
+    const resolvedModel = model || "gpt-6.1-sol";
+    const res = await fetchWithTimeout(
+      `${cleanBase}/responses`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey.trim()}`,
+          "Content-Type": "application/json",
+          "x-openai-actor-authorization": "local-image-extension",
+          "User-Agent": "Codex CLI",
+        },
+        body: JSON.stringify({
+          model: resolvedModel,
+          input: `${systemPrompt}\n\n${userPrompt}`,
+        }),
+      },
+      14000
+    );
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
       throw new Error(`xingchiapi status ${res.status}: ${errText}`);
     }
-
     const json = await res.json();
     let content = "";
     if (Array.isArray(json.output)) {
-      const msgItem = json.output.find(
-        (o: any) => o.type === "message" || o.role === "assistant"
-      );
+      const msgItem = json.output.find((o: any) => o.type === "message" || o.role === "assistant");
       content = msgItem?.content?.[0]?.text || "";
     } else if (typeof json.output === "string") {
       content = json.output;
     } else if (json.text) {
       content = json.text;
     }
-
-    if (!content) return [];
-
-    const jsonMatch = content.match(/\{[\s\S]*\}/) || content.match(/\[[\s\S]*\]/);
-    const rawToParse = jsonMatch ? jsonMatch[0] : content;
-    const parsed = JSON.parse(rawToParse);
-    const arr = Array.isArray(parsed) ? parsed : parsed.songs || parsed.recommendations || [];
-    return arr
-      .map((item: any) => ({
-        title: String(item.title || item.song || "").trim(),
-        artist: String(item.artist || "").trim(),
-      }))
-      .filter((s: any) => s.title && s.artist);
+    if (!content) throw new Error("Empty xingchiapi response");
+    return { data: extractJsonPayload<T>(content), model: resolvedModel };
   }
 
-  // Standard OpenAI chat completions endpoint
-  const res = await fetchWithTimeout(`${cleanBase}/chat/completions`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      model: model || "gpt-4o-mini",
-      messages: [
-        {
-          role: "system",
-          content: 'You are an expert music curator. Respond with JSON: {"songs": [{"title": "Song Title", "artist": "Artist Name"}]}',
-        },
-        { role: "user", content: prompt },
-      ],
-      response_format: { type: "json_object" },
-      temperature: 0.7,
-    }),
-  }, 8000);
-
-  if (!res.ok) throw new Error(`OpenAI status ${res.status}`);
-  const json = await res.json();
-  const content = json.choices?.[0]?.message?.content;
-  if (!content) return [];
-
-  const parsed = JSON.parse(content);
-  const arr = Array.isArray(parsed) ? parsed : parsed.songs || parsed.recommendations || [];
-  return arr
-    .map((item: any) => ({
-      title: String(item.title || item.song || "").trim(),
-      artist: String(item.artist || "").trim(),
-    }))
-    .filter((s: any) => s.title && s.artist);
+  const resolvedModel = model || "gpt-4o-mini";
+  const data = await queryChatCompletions<T>({
+    endpoint: `${cleanBase}/chat/completions`,
+    apiKey,
+    model: resolvedModel,
+    systemPrompt,
+    userPrompt,
+    timeoutMs: 9000,
+  });
+  return { data, model: resolvedModel };
 }
 
 /**
- * Run the prompt through the configured AI cascade (Groq -> Gemini -> Cohere -> OpenAI)
+ * Executes a structured JSON prompt across the active AI cascade:
+ * Preferred provider first -> Groq -> Gemini -> NVIDIA NIM -> OpenRouter free cascade -> Cohere -> OpenAI.
  */
-async function queryAiCascade(prompt: string): Promise<AISongSuggestion[]> {
+export async function queryAiJson<T>(
+  systemPrompt: string,
+  userPrompt: string,
+  opts?: { requireSmartShuffleEnabled?: boolean }
+): Promise<{ data: T; provider: SupportedAiProvider; model: string } | null> {
   const settings = useSettings.getState();
-  if (!settings.aiSmartShuffle) return [];
+  if (opts?.requireSmartShuffleEnabled && !settings.aiSmartShuffle) return null;
 
-  const groqKey = (settings.groqApiKey || ENV_GROQ_KEY).trim();
-  const geminiKey = (settings.geminiApiKey || ENV_GEMINI_KEY).trim();
-  const cohereKey = (settings.cohereApiKey || ENV_COHERE_KEY).trim();
-  const openaiKey = (settings.openaiApiKey || ENV_OPENAI_KEY).trim();
-  const openaiBase = (settings.openaiBaseUrl || ENV_OPENAI_BASE).trim();
-  const openaiModel = (settings.openaiModel || ENV_OPENAI_MODEL).trim();
+  const providers = activeAiProviders();
+  for (const provider of providers) {
+    const key = providerKey(provider);
+    if (!key) continue;
 
-  const providersToTry: SupportedAiProvider[] = [];
-  if (settings.aiProvider !== "auto") {
-    providersToTry.push(settings.aiProvider);
-  }
-  const priorityList: SupportedAiProvider[] = ["groq", "gemini", "cohere", "openai"];
-  for (const p of priorityList) {
-    if (!providersToTry.includes(p)) providersToTry.push(p);
-  }
-
-  for (const provider of providersToTry) {
     try {
-      let suggestions: AISongSuggestion[] = [];
-      if (provider === "groq" && groqKey) {
-        suggestions = await queryGroqPrompt(prompt, groqKey);
-      } else if (provider === "gemini" && geminiKey) {
-        suggestions = await queryGeminiPrompt(prompt, geminiKey);
-      } else if (provider === "cohere" && cohereKey) {
-        suggestions = await queryCoherePrompt(prompt, cohereKey);
-      } else if (provider === "openai" && openaiKey) {
-        suggestions = await queryOpenAIPrompt(prompt, openaiKey, openaiBase, openaiModel);
+      if (provider === "groq") {
+        const model = "openai/gpt-oss-120b";
+        const data = await queryChatCompletions<T>({
+          endpoint: "https://api.groq.com/openai/v1/chat/completions",
+          apiKey: key,
+          model,
+          systemPrompt,
+          userPrompt,
+          timeoutMs: 7000,
+        });
+        return { data, provider, model };
       }
-      if (suggestions.length > 0) return suggestions;
+
+      if (provider === "gemini") {
+        const res = await queryGeminiJson<T>(systemPrompt, userPrompt, key);
+        return { ...res, provider };
+      }
+
+      if (provider === "nvidia") {
+        const preferred = (settings.nvidiaModel || ENV_NVIDIA_MODEL).trim();
+        const candidates = [preferred, ...NVIDIA_FREE_MODELS.filter((m) => m !== preferred)].filter(Boolean);
+        for (const model of candidates.slice(0, 2)) {
+          try {
+            const data = await queryChatCompletions<T>({
+              endpoint: "https://integrate.api.nvidia.com/v1/chat/completions",
+              apiKey: key,
+              model,
+              systemPrompt,
+              userPrompt,
+              timeoutMs: 10000,
+              jsonMode: false,
+            });
+            return { data, provider, model };
+          } catch (err) {
+            console.warn(`[GAAN][AI] NVIDIA model ${model} failed:`, err);
+          }
+        }
+        continue;
+      }
+
+      if (provider === "openrouter") {
+        const preferred = (settings.openrouterModel || ENV_OPENROUTER_MODEL).trim();
+        const candidates = [preferred, ...OPENROUTER_FREE_MODELS.filter((m) => m !== preferred)].filter(Boolean);
+        for (const model of candidates.slice(0, 3)) {
+          try {
+            const data = await queryChatCompletions<T>({
+              endpoint: "https://openrouter.ai/api/v1/chat/completions",
+              apiKey: key,
+              model,
+              systemPrompt,
+              userPrompt,
+              extraHeaders: OPENROUTER_HEADERS,
+              timeoutMs: 11000,
+              jsonMode: false,
+            });
+            return { data, provider, model };
+          } catch (err) {
+            console.warn(`[GAAN][AI] OpenRouter model ${model} failed:`, err);
+          }
+        }
+        continue;
+      }
+
+      if (provider === "cohere") {
+        const model = "command-r7b-12-2024";
+        const res = await fetchWithTimeout(
+          "https://api.cohere.com/v2/chat",
+          {
+            method: "POST",
+            headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model,
+              response_format: { type: "json_object" },
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: userPrompt },
+              ],
+            }),
+          },
+          8000
+        );
+        if (!res.ok) throw new Error(`Cohere status ${res.status}`);
+        const json = await res.json();
+        const text = json.message?.content?.[0]?.text;
+        if (!text) throw new Error("Empty Cohere response");
+        return { data: extractJsonPayload<T>(text), provider, model };
+      }
+
+      if (provider === "openai") {
+        const base = (settings.openaiBaseUrl || ENV_OPENAI_BASE).trim();
+        const model = (settings.openaiModel || ENV_OPENAI_MODEL).trim();
+        const res = await queryOpenAIJson<T>(systemPrompt, userPrompt, key, base, model);
+        return { ...res, provider };
+      }
     } catch (err) {
       console.warn(`[GAAN][AI] Provider ${provider} failed, cascading:`, err);
     }
   }
 
-  return [];
+  return null;
+}
+
+const SONG_SYSTEM_PROMPT =
+  'You are an expert music curator. Respond strictly with valid JSON: {"songs": [{"title": "Song Title", "artist": "Artist Name", "reason": "3-5 word vibe reason"}]}';
+
+async function queryAiCascade(prompt: string): Promise<AISongSuggestion[]> {
+  const result = await queryAiJson<unknown>(SONG_SYSTEM_PROMPT, prompt, {
+    requireSmartShuffleEnabled: true,
+  });
+  return result ? normalizeSuggestions(result.data) : [];
 }
 
 /** Free fallback: iTunes API for similar tracks by artist/genre */
@@ -419,20 +619,17 @@ async function queryFreeFallback(track: Track, count: number): Promise<AISongSug
 }
 
 /** Resolves an array of { title, artist } to playable Track objects via bridge */
-async function resolveSuggestionsToTracks(
+export async function resolveSuggestionsToTracks(
   suggestions: AISongSuggestion[],
   excludeIds: Set<string>
 ): Promise<Track[]> {
   const resolved: Track[] = [];
-
   const searches = suggestions.map(async (s) => {
     try {
       const query = `${s.title} ${s.artist}`;
       const searchRes = await musicService.searchAll(query, true);
       const song = searchRes?.songs?.[0];
-      if (song && !excludeIds.has(song.id)) {
-        return song;
-      }
+      if (song && !excludeIds.has(song.id)) return song;
     } catch {
       /* ignore individual search failures */
     }
@@ -441,17 +638,13 @@ async function resolveSuggestionsToTracks(
 
   const results = await Promise.all(searches);
   for (const song of results) {
-    if (song && !resolved.some((t) => t.id === song.id)) {
-      resolved.push(song);
-    }
+    if (song && !resolved.some((t) => t.id === song.id)) resolved.push(song);
   }
-
   return resolved;
 }
 
 /**
- * Get intelligent recommendations for a single track:
- * Multi-tier: Groq / Gemini / Cohere / OpenAI → Free iTunes API → Native YouTube Music Radio
+ * Get intelligent recommendations for a single track.
  */
 export async function getSmartRecommendations(track: Track, count = 5): Promise<Track[]> {
   const prompt = `Recommend ${count + 2} songs that match the style, genre, vibe, and energy of "${track.title}" by "${track.artist}".
@@ -460,18 +653,13 @@ Respond with JSON: {"songs": [{"title": "Song Title", "artist": "Artist Name"}]}
   const excludeIds = new Set<string>([track.id]);
   let suggestions = await queryAiCascade(prompt);
 
-  // Tier 2: Free API Fallback
-  if (!suggestions.length) {
-    suggestions = await queryFreeFallback(track, count);
-  }
+  if (!suggestions.length) suggestions = await queryFreeFallback(track, count);
 
-  // Resolve suggestions to real tracks
   if (suggestions.length) {
     const tracks = await resolveSuggestionsToTracks(suggestions, excludeIds);
     if (tracks.length >= 2) return tracks.slice(0, count);
   }
 
-  // Tier 3: Native YouTube Music Radio fallback
   try {
     const radio = await musicService.getRadio(track.id);
     if (radio?.tracks?.length) {
@@ -480,13 +668,11 @@ Respond with JSON: {"songs": [{"title": "Song Title", "artist": "Artist Name"}]}
   } catch (err) {
     console.warn("[GAAN][AI] Radio fallback failed:", err);
   }
-
   return [];
 }
 
 /**
- * Get intelligent AI recommendations for a playlist:
- * Uses the playlist's tracks and name to suggest songs matching the vibe.
+ * Get intelligent AI recommendations for a playlist.
  */
 export async function getPlaylistRecommendations(
   playlist: { id: string; name: string; tracks: Track[] },
@@ -515,20 +701,17 @@ Respond strictly with JSON: {"songs": [{"title": "Song Title", "artist": "Artist
 
   let suggestions = await queryAiCascade(prompt);
 
-  // Tier 2: Free Fallback
   if (!suggestions.length && sample.length > 0) {
     const pick = sample[Math.floor(Math.random() * sample.length)];
     suggestions = await queryFreeFallback(pick, count + 2);
   }
 
-  // Resolve to tracks
   if (suggestions.length) {
     const tracks = await resolveSuggestionsToTracks(suggestions, excluded);
     if (tracks.length >= count) return tracks.slice(0, count);
     if (tracks.length > 0) return tracks;
   }
 
-  // Tier 3: Radio or search fallback
   try {
     if (sample.length > 0) {
       const radio = await musicService.getRadio(sample[0].id);
@@ -544,32 +727,21 @@ Respond strictly with JSON: {"songs": [{"title": "Song Title", "artist": "Artist
   } catch (err) {
     console.warn("[GAAN][AI] Playlist fallback failed:", err);
   }
-
   return [];
 }
 
-/**
- * Variety Shuffle: distributes tracks so the same artist is rarely consecutive,
- * creating an organic, dynamic vibe transition.
- */
 function artistVarietyShuffle(tracks: Track[]): Track[] {
   if (tracks.length <= 2) return [...tracks].reverse();
-
   const groups: Record<string, Track[]> = {};
   for (const t of tracks) {
     const artist = (t.artist || "unknown").toLowerCase();
     if (!groups[artist]) groups[artist] = [];
     groups[artist].push(t);
   }
-
-  for (const key of Object.keys(groups)) {
-    groups[key].sort(() => Math.random() - 0.5);
-  }
-
+  for (const key of Object.keys(groups)) groups[key].sort(() => Math.random() - 0.5);
   const sortedKeys = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length);
   const result: Track[] = [];
   let remaining = true;
-
   while (remaining) {
     remaining = false;
     for (const key of sortedKeys) {
@@ -579,13 +751,11 @@ function artistVarietyShuffle(tracks: Track[]): Track[] {
       }
     }
   }
-
   return result;
 }
 
 /**
- * Smart Queue Shuffle:
- * Reorders upcoming songs intelligently using AI harmonic flow or artist variety.
+ * Smart Queue Shuffle across full configured AI cascade (Groq, Gemini, NVIDIA, OpenRouter, Cohere, OpenAI).
  */
 export async function applySmartShuffle(): Promise<{ success: boolean; count: number; mode: string }> {
   const player = usePlayer.getState();
@@ -609,60 +779,26 @@ Below are ${upcoming.length} upcoming songs in the queue:
 ${titles}
 
 Order these songs for a smooth listening flow (tempo, mood, and vibe transitions, with varied artists).
-Respond with a JSON array of the indices (1-based) in your recommended order.
-Example: [3, 1, 4, 2]`;
+Respond strictly with JSON: {"order": [3, 1, 4, 2]}`;
 
-      const groqKey = (settings.groqApiKey || ENV_GROQ_KEY).trim();
-      const geminiKey = (settings.geminiApiKey || ENV_GEMINI_KEY).trim();
+      const res = await queryAiJson<unknown>(
+        'You order songs for listening flow. Respond strictly with JSON: {"order": [1, 2, ...]}',
+        prompt,
+        { requireSmartShuffleEnabled: true }
+      );
 
-      if (groqKey) {
-        const res = await fetchWithTimeout("https://api.groq.com/openai/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${groqKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model: "openai/gpt-oss-120b",
-            messages: [
-              { role: "system", content: "You order songs for listening flow. Return JSON array of numbers." },
-              { role: "user", content: prompt },
-            ],
-            response_format: { type: "json_object" },
-          }),
-        }, 5000);
-        if (res.ok) {
-          const json = await res.json();
-          const text = json.choices?.[0]?.message?.content;
-          if (text) {
-            const parsed = JSON.parse(text);
-            const indices = Array.isArray(parsed) ? parsed : parsed.order || parsed.indices || [];
-            if (Array.isArray(indices) && indices.length === upcoming.length) {
-              reordered = indices.map((i: number) => upcoming[i - 1]).filter(Boolean);
-              if (reordered.length === upcoming.length) mode = "ai";
-            }
-          }
-        }
-      } else if (geminiKey) {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`;
-        const res = await fetchWithTimeout(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: "application/json" },
-          }),
-        }, 6000);
-        if (res.ok) {
-          const json = await res.json();
-          const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (text) {
-            const indices: number[] = JSON.parse(text);
-            if (Array.isArray(indices) && indices.length === upcoming.length) {
-              reordered = indices.map((i) => upcoming[i - 1]).filter(Boolean);
-              if (reordered.length === upcoming.length) mode = "ai";
-            }
-          }
+      if (res) {
+        const parsed = res.data as Record<string, unknown>;
+        const indices = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed?.order)
+          ? parsed.order
+          : Array.isArray(parsed?.indices)
+          ? parsed.indices
+          : [];
+        if (indices.length === upcoming.length) {
+          reordered = indices.map((i: number) => upcoming[i - 1]).filter(Boolean);
+          if (reordered.length === upcoming.length) mode = "ai";
         }
       }
     } catch (err) {
@@ -670,18 +806,15 @@ Example: [3, 1, 4, 2]`;
     }
   }
 
-  // Fallback to organic Artist Variety Shuffle
   if (!reordered || reordered.length !== upcoming.length) {
     reordered = artistVarietyShuffle(upcoming);
   }
 
-  // Apply to queue
   const newQueue = [...player.queue.slice(0, player.index + 1), ...reordered];
   usePlayer.setState({ queue: newQueue, shuffle: true });
 
   const msg = mode === "ai" ? "Queue Smart-Shuffled with AI flow" : "Queue shuffled with artist variety";
   useUI.getState().toast(msg, "success");
-
   return { success: true, count: reordered.length, mode };
 }
 
@@ -703,7 +836,6 @@ export async function addAISuggestionsToQueue(count = 5): Promise<void> {
       useUI.getState().toast("Could not find matching recommendations right now", "warning");
       return;
     }
-
     usePlayer.getState().addToQueue(recs);
     useUI.getState().toast(`Added ${recs.length} smart recommendations to queue`, "success");
   } catch (err) {
