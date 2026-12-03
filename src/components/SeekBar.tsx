@@ -3,15 +3,16 @@
  * Uses react-native-gesture-handler Pan + Tap gestures over a 44pt touch target, displays
  * buffered progress bar and scrub time tooltip while dragging, and toggles remaining duration on tap.
  */
-import React, { useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { Animated, Easing, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import * as Haptics from "expo-haptics";
 import { Volume1, Volume2, VolumeX } from "lucide-react-native";
 import { useDisplayedPlaybackPosition } from "../services/playbackSync/remoteProgress";
-import { isPlaybackDisconnected, usePlayback } from "../store/playback";
+import { isPlaybackDisconnected, isRemotePlayback, usePlayback, usePlaybackPresence } from "../store/playback";
 import { usePlayer } from "../store/player";
 import { useSession } from "../store/session";
+import { useSettings } from "../store/settings";
 import { TOUCH_TARGET_MIN, useTheme } from "../theme";
 import { fmtTime } from "../utils/format";
 
@@ -28,13 +29,23 @@ export function SeekBar({
   const position = useDisplayedPlaybackPosition();
   const duration = usePlayer((s) => s.duration);
   const buffered = usePlayer((s) => s.buffered);
+  const localPlaying = usePlayer((s) => s.playing);
+  const buffering = usePlayer((s) => s.buffering);
+  const seekNonce = usePlayer((s) => s.seekNonce);
   const seek = usePlayer((s) => s.seek);
+  const playbackSpeed = useSettings((s) => s.playbackSpeed);
   const accountMode = useSession((s) => s.mode === "account");
-  const disconnected = usePlayback((s) => isPlaybackDisconnected(s, accountMode));
+  const playback = usePlaybackPresence();
+  const remote = isRemotePlayback(playback);
+  const disconnected = isPlaybackDisconnected(playback, accountMode);
   const controlsDisabled = disabled || disconnected;
+
+  const isPlaying = remote ? Boolean(playback.state?.playing && playback.phase === "connected") : localPlaying;
+  const activeRate = remote ? (playback.state?.playbackRate ?? 1) : playbackSpeed;
 
   const [dragValue, setDragValue] = useState<number | null>(null);
   const [showRemaining, setShowRemaining] = useState(false);
+  const [trackWidth, setTrackWidth] = useState(1);
   const trackWidthRef = useRef(1);
 
   const known = duration > 0;
@@ -42,6 +53,47 @@ export function SeekBar({
   const shown = dragValue ?? (known ? Math.min(position, max) : position);
   const pct = known ? Math.min(1, Math.max(0, shown / max)) : 0;
   const bufPct = Math.min(1, Math.max(buffered, pct));
+
+  const progressAnim = useRef(new Animated.Value(pct)).current;
+  const glideRef = useRef<{ baseRatio: number; startedAt: number; rate: number } | null>(null);
+  const lastSeekNonceRef = useRef(seekNonce);
+
+  useEffect(() => {
+    const seekChanged = lastSeekNonceRef.current !== seekNonce;
+    lastSeekNonceRef.current = seekNonce;
+
+    if (dragValue !== null || !known || !isPlaying || buffering || controlsDisabled) {
+      progressAnim.stopAnimation();
+      glideRef.current = null;
+      progressAnim.setValue(pct);
+      return;
+    }
+
+    const now = Date.now();
+    const g = glideRef.current;
+    const expectedRatio = g
+      ? Math.min(1, g.baseRatio + (((now - g.startedAt) / 1000) * g.rate) / max)
+      : -1;
+    const driftSec = g ? Math.abs(expectedRatio - pct) * max : Infinity;
+    const rateChanged = g ? Math.abs(g.rate - activeRate) > 0.01 : true;
+
+    if (!seekChanged && g && !rateChanged && driftSec <= 0.45) {
+      return;
+    }
+
+    progressAnim.stopAnimation();
+    progressAnim.setValue(pct);
+    const remainingMs = Math.max(0, ((max - shown) / Math.max(0.5, activeRate)) * 1000);
+    glideRef.current = { baseRatio: pct, startedAt: now, rate: activeRate };
+    if (remainingMs > 40) {
+      Animated.timing(progressAnim, {
+        toValue: 1,
+        duration: remainingMs,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [pct, shown, max, known, isPlaying, buffering, dragValue, seekNonce, controlsDisabled, activeRate, progressAnim]);
 
   const valueAt = (x: number): number => {
     const w = Math.max(1, trackWidthRef.current);
@@ -83,13 +135,26 @@ export function SeekBar({
   const gesture = Gesture.Race(pan, tap);
 
   const onTrackLayout = (e: LayoutChangeEvent) => {
-    trackWidthRef.current = Math.max(1, e.nativeEvent.layout.width);
+    const nextWidth = Math.max(1, Math.round(e.nativeEvent.layout.width));
+    trackWidthRef.current = nextWidth;
+    setTrackWidth((prev) => (prev === nextWidth ? prev : nextWidth));
   };
 
   const fgColor = lightOnDark ? "rgba(255,255,255,0.68)" : theme.inkDim;
   const activeColor = lightOnDark ? "#ffffff" : theme.primary;
   const railColor = lightOnDark ? "rgba(255,255,255,0.18)" : theme.inkGhost;
   const bufColor = lightOnDark ? "rgba(255,255,255,0.34)" : theme.hairlineStrongColor;
+  const thumbSize = dragValue !== null ? 16 : large ? 13 : 11;
+  const fillTranslateX = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-trackWidth, 0],
+    extrapolate: "clamp",
+  });
+  const thumbTranslateX = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, trackWidth],
+    extrapolate: "clamp",
+  });
 
   return (
     <View style={{ width: "100%" }}>
@@ -101,21 +166,40 @@ export function SeekBar({
           style={styles.touchArea}
         >
           <View style={[styles.rail, { height: large || dragValue !== null ? 6 : 4, backgroundColor: railColor }]}>
-            <View style={[styles.fill, { width: `${bufPct * 100}%`, backgroundColor: bufColor }]} />
-            <View style={[styles.fill, { width: `${pct * 100}%`, backgroundColor: activeColor }]} />
+            <View
+              style={[
+                styles.fill,
+                {
+                  width: trackWidth,
+                  backgroundColor: bufColor,
+                  transform: [{ translateX: -trackWidth * (1 - bufPct) }],
+                },
+              ]}
+            />
+            <Animated.View
+              style={[
+                styles.fill,
+                {
+                  width: trackWidth,
+                  backgroundColor: activeColor,
+                  transform: [{ translateX: fillTranslateX }],
+                },
+              ]}
+            />
           </View>
           {known && (
-            <View
+            <Animated.View
               pointerEvents="none"
               style={[
                 styles.thumb,
                 {
-                  width: dragValue !== null ? 16 : large ? 13 : 11,
-                  height: dragValue !== null ? 16 : large ? 13 : 11,
+                  width: thumbSize,
+                  height: thumbSize,
                   borderRadius: 8,
                   backgroundColor: activeColor,
-                  left: `${pct * 100}%`,
-                  marginLeft: -(dragValue !== null ? 8 : large ? 6.5 : 5.5),
+                  left: 0,
+                  marginLeft: -(thumbSize / 2),
+                  transform: [{ translateX: thumbTranslateX }],
                 },
               ]}
             />

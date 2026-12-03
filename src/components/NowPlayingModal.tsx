@@ -8,6 +8,7 @@ import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
+  Easing,
   Modal,
   PanResponder,
   Pressable,
@@ -66,6 +67,15 @@ import { Artwork } from "./primitives";
 import { SeekBar } from "./SeekBar";
 import { SyncedLyricsView } from "./SyncedLyrics";
 
+const VIZ_BAR_COUNT = 25;
+const VIZ_CENTER = (VIZ_BAR_COUNT - 1) / 2;
+const VIZ_INDICES = Array.from({ length: VIZ_BAR_COUNT }, (_, i) => i);
+
+/**
+ * Symmetrical GPU-accelerated live acoustic wave.
+ * Subscribes imperatively to FFT frames and animates `scaleY` via native driver
+ * so React never re-renders on audio frames and high-frequency drop-offs stay balanced.
+ */
 const SpectrumVisualizer = memo(function SpectrumVisualizer({
   playing,
   enabled,
@@ -73,20 +83,95 @@ const SpectrumVisualizer = memo(function SpectrumVisualizer({
   playing: boolean;
   enabled: boolean;
 }) {
-  const bins = useSpectrumBins((s) => (enabled ? s.bins : EMPTY_BINS));
+  const reduceAnimation = useSettings((s) => s.reduceAnimation);
+  const anims = useRef(VIZ_INDICES.map(() => new Animated.Value(0.14))).current;
+  const activeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return;
+
+    const animateTo = (targets: number[], durationMs: number) => {
+      activeAnimRef.current?.stop();
+      const seq = Animated.parallel(
+        anims.map((val, i) =>
+          Animated.timing(val, {
+            toValue: targets[i] ?? 0.14,
+            duration: durationMs,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          })
+        ),
+        { stopTogether: false }
+      );
+      activeAnimRef.current = seq;
+      seq.start();
+    };
+
+    if (!playing || reduceAnimation) {
+      const rest = playing ? 0.24 : 0.14;
+      animateTo(
+        VIZ_INDICES.map((i) => {
+          const dist = Math.abs(i - VIZ_CENTER) / VIZ_CENTER;
+          return playing ? Math.max(0.14, rest * (1 - dist * 0.4)) : 0.14;
+        }),
+        180
+      );
+      return;
+    }
+
+    const computeTargets = (bins: number[]): number[] => {
+      const raw = VIZ_INDICES.map((i) => {
+        const normDist = Math.abs(i - VIZ_CENTER) / VIZ_CENTER;
+        // Sample the rich 30Hz..7kHz bands symmetrically from center outward.
+        const bandPos = normDist * 16;
+        const lo = Math.min(bins.length - 1, Math.floor(bandPos));
+        const hi = Math.min(bins.length - 1, lo + 1);
+        const frac = bandPos - lo;
+        const sample = (bins[lo] ?? 0) * (1 - frac) + (bins[hi] ?? 0) * frac;
+        const envelope = 1 - normDist * 0.32;
+        return Math.max(0.14, Math.min(1, 0.14 + sample * 0.86 * envelope));
+      });
+      // 3-tap spatial filter keeps neighboring bars gliding as one cohesive wave.
+      return raw.map((cur, i) => {
+        const prev = raw[Math.max(0, i - 1)] ?? cur;
+        const next = raw[Math.min(raw.length - 1, i + 1)] ?? cur;
+        return prev * 0.22 + cur * 0.56 + next * 0.22;
+      });
+    };
+
+    let lastTick = 0;
+    const initial = useSpectrumBins.getState().bins;
+    if (initial.length) animateTo(computeTargets(initial), 65);
+
+    const unsub = useSpectrumBins.subscribe((state) => {
+      const now = Date.now();
+      if (now - lastTick < 42 || !state.bins.length) return;
+      lastTick = now;
+      animateTo(computeTargets(state.bins), 62);
+    });
+
+    return () => {
+      unsub();
+      activeAnimRef.current?.stop();
+    };
+  }, [enabled, playing, reduceAnimation, anims]);
+
   if (!enabled) return null;
+
   return (
     <View style={styles.vizRow}>
-      {bins.slice(0, 28).map((mag, i) => {
-        const h = playing ? Math.max(3, Math.min(26, 3 + mag * 23)) : 3;
+      {VIZ_INDICES.map((i) => {
+        const normDist = Math.abs(i - VIZ_CENTER) / VIZ_CENTER;
+        const opacity = playing ? 0.92 - normDist * 0.36 : 0.22;
         return (
-          <View
+          <Animated.View
             key={i}
             style={[
               styles.vizBar,
               {
-                height: h,
-                opacity: playing ? 0.32 + mag * 0.62 : 0.18,
+                height: 26,
+                opacity,
+                transform: [{ scaleY: anims[i]! }],
               },
             ]}
           />
@@ -95,8 +180,6 @@ const SpectrumVisualizer = memo(function SpectrumVisualizer({
     </View>
   );
 });
-
-const EMPTY_BINS = new Array<number>(28).fill(0);
 
 function CanvasVideoLayer({ url, playing }: { url: string; playing: boolean }) {
   const player = useVideoPlayer(url, (p) => {
