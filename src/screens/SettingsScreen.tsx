@@ -1501,8 +1501,8 @@ function AboutPane() {
         <SettingRow
           icon={Globe}
           title="GAAN website"
-          note="gaan.space: downloads, news and help"
-          onPress={() => void Linking.openURL("https://gaan.space")}
+          note="gaan.website: downloads, news and help"
+          onPress={() => void Linking.openURL("https://gaan.website")}
           right={<ExternalLink size={15} color={theme.inkDim} />}
         />
         <SettingRow

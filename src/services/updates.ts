@@ -8,8 +8,8 @@ import * as Linking from "expo-linking";
 import { create } from "zustand";
 import type { UpdateState } from "../types";
 
-export const DOWNLOAD_PAGE = "https://github.com/rumman2004/Gaan-Desktop/releases/latest";
-const API_LATEST = "https://api.github.com/repos/rumman2004/Gaan-Desktop/releases/latest";
+export const DOWNLOAD_PAGE = "https://github.com/rumman2004/Gaan-Rebuild/releases/latest";
+const API_LATEST = "https://api.github.com/repos/rumman2004/Gaan-Rebuild/releases/latest";
 
 const parts = (v: string): number[] | null => {
   const m = /^v?(\d+)\.(\d+)(?:\.(\d+))?$/.exec(v.trim());
