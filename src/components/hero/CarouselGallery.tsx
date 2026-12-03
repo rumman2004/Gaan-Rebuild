@@ -104,10 +104,11 @@ function CarouselCard({
         {uri ? (
           <Image
             source={{ uri }}
+            recyclingKey={uri}
             style={StyleSheet.absoluteFill}
             contentFit="cover"
             cachePolicy="memory-disk"
-            transition={200}
+            transition={0}
           />
         ) : (
           <View style={[StyleSheet.absoluteFill, styles.fallbackArt, { backgroundColor: theme.panel }]}>

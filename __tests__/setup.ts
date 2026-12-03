@@ -289,6 +289,8 @@ jest.mock("react-native-gesture-handler", () => {
       "minDistance",
       "activeOffsetX",
       "activeOffsetY",
+      "failOffsetX",
+      "failOffsetY",
       "onBegin",
       "onStart",
       "onUpdate",

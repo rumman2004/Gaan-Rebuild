@@ -2,8 +2,10 @@
  * AccordionGallery — tall rounded image strip panels powered by Reanimated 4 + Gesture Handler.
  * Active panel springs open to reveal artwork parallax, gradient overlay, metadata, and Play button;
  * non-active panels collapse into slim vertical strips. Supports tap-to-expand and horizontal swipe.
+ * Uses memoized expo-image sources, transition={0}, and wrapper-level parallax transforms so
+ * Android Fabric never flickers or re-decodes artwork during scroll or expansion.
  */
-import React, { useEffect } from "react";
+import React, { useEffect, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
@@ -24,8 +26,6 @@ import { MOTION, RADII, SHADOWS, SPACING, TOUCH_TARGET_MIN, useDynamicTheme, use
 import { resolveArtworkUri } from "../../utils/artwork";
 import type { HeroItem } from "./types";
 
-const AnimatedImage = Animated.createAnimatedComponent(Image);
-
 export interface AccordionGalleryProps {
   items: HeroItem[];
   activeIndex: number;
@@ -35,7 +35,7 @@ export interface AccordionGalleryProps {
   height?: number;
 }
 
-function AccordionPanel({
+const AccordionPanel = React.memo(function AccordionPanel({
   item,
   index,
   smoothIndex,
@@ -62,6 +62,7 @@ function AccordionPanel({
 }) {
   const theme = useTheme();
   const uri = resolveArtworkUri(item.thumb, 600);
+  const imageSource = useMemo(() => (uri ? { uri } : undefined), [uri]);
 
   const panelAnimStyle = useAnimatedStyle(() => {
     const dist = Math.abs(smoothIndex.value - index);
@@ -72,8 +73,8 @@ function AccordionPanel({
 
   const parallaxStyle = useAnimatedStyle(() => {
     const offset = smoothIndex.value - index;
-    const tx = interpolate(offset, [-2, 0, 2], [-18, 0, 18], Extrapolation.CLAMP);
-    const scale = interpolate(Math.abs(offset), [0, 1], [1.05, 1.16], Extrapolation.CLAMP);
+    const tx = interpolate(offset, [-2, 0, 2], [-14, 0, 14], Extrapolation.CLAMP);
+    const scale = interpolate(Math.abs(offset), [0, 1], [1.04, 1.12], Extrapolation.CLAMP);
     return {
       transform: [{ translateX: tx }, { scale }],
     };
@@ -111,14 +112,17 @@ function AccordionPanel({
         accessibilityState={{ selected: active }}
         style={StyleSheet.absoluteFill}
       >
-        {uri ? (
-          <AnimatedImage
-            source={{ uri }}
-            style={[StyleSheet.absoluteFill, parallaxStyle]}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-            transition={200}
-          />
+        {imageSource ? (
+          <Animated.View style={[StyleSheet.absoluteFill, parallaxStyle]} renderToHardwareTextureAndroid>
+            <Image
+              source={imageSource}
+              recyclingKey={uri ?? item.id}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={0}
+            />
+          </Animated.View>
         ) : (
           <View style={[StyleSheet.absoluteFill, styles.fallbackArt, { backgroundColor: theme.panel }]}>
             <Music2 size={28} color={theme.inkGhost} />
@@ -177,7 +181,7 @@ function AccordionPanel({
       </Pressable>
     </Animated.View>
   );
-}
+});
 
 export function AccordionGallery({
   items,
@@ -225,6 +229,7 @@ export function AccordionGallery({
 
   const pan = Gesture.Pan()
     .activeOffsetX([-18, 18])
+    .failOffsetY([-10, 10])
     .onEnd((e) => {
       if (e.translationX < -36 || e.velocityX < -420) {
         runOnJS(stepBy)(1);

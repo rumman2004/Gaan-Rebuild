@@ -2,7 +2,7 @@
  * GAAN Design-System Primitives for React Native — ported from SOURCE src/components/primitives.tsx.
  * Enforces 44pt min touch targets, safe theme tokens, localart URI resolution, and LinearGradient sleeves.
  */
-import React, { useEffect, useRef, type ReactNode } from "react";
+import React, { useEffect, useMemo, useRef, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -105,6 +105,8 @@ export function Artwork({
 }) {
   const theme = useTheme();
   const sleeve = sleeveKindFromSrc(src);
+  const uri = sleeve ? null : resolveArtworkUri(src, targetPx);
+  const imageSource = useMemo(() => (uri ? { uri } : undefined), [uri]);
   if (sleeve) {
     return (
       <View style={[{ width: size, height: size, borderRadius: radius, overflow: "hidden" }, style]}>
@@ -112,7 +114,6 @@ export function Artwork({
       </View>
     );
   }
-  const uri = resolveArtworkUri(src, targetPx);
   return (
     <View
       style={[
@@ -128,8 +129,15 @@ export function Artwork({
         style,
       ]}
     >
-      {uri ? (
-        <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" transition={160} />
+      {imageSource ? (
+        <Image
+          source={imageSource}
+          recyclingKey={uri ?? undefined}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          transition={0}
+        />
       ) : (
         <Music2 size={iconSize} color={theme.inkGhost} />
       )}

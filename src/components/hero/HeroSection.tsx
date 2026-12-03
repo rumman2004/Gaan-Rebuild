@@ -3,7 +3,7 @@
  * handling loading skeletons, empty state, error retry state, pagination dots, and real playback routing.
  */
 import React, { useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Sparkles } from "lucide-react-native";
 import { playAlbum, playPlaylist } from "../../services/actions";
 import { playSource } from "../../services/recs/playback";
@@ -43,6 +43,7 @@ export function HeroSection({
   height = 272,
 }: HeroSectionProps) {
   const theme = useTheme();
+  const { width } = useWindowDimensions();
   const navigate = useUI((s) => s.navigate);
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -108,8 +109,10 @@ export function HeroSection({
     );
   }
 
-  const clampedActive = Math.max(0, Math.min(activeIndex, items.length - 1));
-  const dotCount = variant === "accordion" ? Math.min(items.length, 6) : Math.min(items.length, 8);
+  const maxVisibleAccordion = width >= 980 ? 6 : width >= 680 ? 5 : 4;
+  const maxIndex = variant === "accordion" ? Math.min(items.length, maxVisibleAccordion) - 1 : Math.min(items.length, 8) - 1;
+  const clampedActive = Math.max(0, Math.min(activeIndex, Math.max(0, maxIndex)));
+  const dotCount = variant === "accordion" ? Math.min(items.length, maxVisibleAccordion) : Math.min(items.length, 8);
 
   return (
     <View style={styles.section} accessibilityRole="summary">

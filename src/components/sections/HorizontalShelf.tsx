@@ -23,6 +23,8 @@ export interface HorizontalShelfProps<T> {
   ListHeaderComponent?: ReactElement;
 }
 
+const ItemSeparator = () => <View style={styles.sep} />;
+
 export function HorizontalShelf<T>({
   data,
   renderItem,
@@ -61,11 +63,10 @@ export function HorizontalShelf<T>({
         ListHeaderComponent={ListHeaderComponent}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.listContent}
-        ItemSeparatorComponent={() => <View style={styles.sep} />}
+        ItemSeparatorComponent={ItemSeparator}
         initialNumToRender={5}
         maxToRenderPerBatch={6}
         windowSize={5}
-        removeClippedSubviews
         getItemLayout={
           ListHeaderComponent
             ? undefined
