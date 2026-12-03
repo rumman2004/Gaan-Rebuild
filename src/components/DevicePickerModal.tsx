@@ -2,23 +2,29 @@ import React, { useEffect, useMemo, useRef } from "react";
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import {
   AlertCircle,
-  BarChart3,
+  AudioLines,
   Check,
+  ChevronRight,
   Globe,
+  Headphones,
   Laptop,
+  LogIn,
   MonitorSpeaker,
   RefreshCw,
   Smartphone,
+  Tablet,
   X,
 } from "lucide-react-native";
 import {
@@ -33,8 +39,10 @@ import {
 } from "../services/playbackSync/connectDevices";
 import { useConnectDevices } from "../services/playbackSync/useConnectDevices";
 import { usePlayback } from "../store/playback";
+import { shownTrack, usePlayer } from "../store/player";
+import { useSession } from "../store/session";
 import { useUI } from "../store/ui";
-import { RADII, TOUCH_TARGET_MIN, useTheme } from "../theme";
+import { RADII, useTheme } from "../theme";
 
 function createMobileConnectSource(): ConnectDevicesSource {
   return {
@@ -50,15 +58,56 @@ function createMobileConnectSource(): ConnectDevicesSource {
   };
 }
 
-function deviceTypeIcon(type: ConnectDevice["type"]) {
-  if (type === "desktop") return Laptop;
-  if (type === "web") return Globe;
-  return Smartphone;
+function DeviceTypeIcon({
+  type,
+  isLocalTablet = false,
+  size,
+  color,
+}: {
+  type?: ConnectDevice["type"];
+  isLocalTablet?: boolean;
+  size: number;
+  color: string;
+}) {
+  if (type === "desktop") return <Laptop size={size} color={color} />;
+  if (type === "web") return <Globe size={size} color={color} />;
+  return isLocalTablet ? <Tablet size={size} color={color} /> : <Smartphone size={size} color={color} />;
+}
+
+function formatLocalPlatform(isTablet: boolean): string {
+  if (Platform.OS === "ios") return isTablet ? "iPadOS" : "iOS";
+  if (Platform.OS === "android") return isTablet ? "Android Tablet" : "Android";
+  return Platform.OS;
+}
+
+function defaultOwnDeviceName(customName: string | null, isTablet: boolean): string {
+  const generic = isTablet
+    ? Platform.OS === "ios"
+      ? "This iPad"
+      : "This tablet"
+    : Platform.OS === "ios"
+    ? "This iPhone"
+    : "This Android phone";
+  if (!customName || customName === "This Android phone" || customName === "This iPhone" || customName === "This phone") {
+    return "";
+  }
+  if (customName === generic) return "";
+  return customName;
 }
 
 function DevicePickerSheet({ onClose }: { onClose: () => void }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const isTablet = width >= 768;
+  const localLabel = isTablet ? "This tablet" : "This phone";
+  const localOsLabel = formatLocalPlatform(isTablet);
+
+  const sessionMode = useSession((s) => s.mode);
+  const customDeviceName = usePlayback((s) => s.deviceName);
+  const currentTrack = usePlayer(shownTrack);
+  const localPlaying = usePlayer((s) => s.playing);
+
   const controller = useMemo(
     () => new ConnectDevicesController(createMobileConnectSource()),
     []
@@ -66,6 +115,7 @@ function DevicePickerSheet({ onClose }: { onClose: () => void }) {
   const {
     devices,
     phase,
+    activeDevice,
     playingElsewhere,
     otherOnline,
     selection,
@@ -92,6 +142,43 @@ function DevicePickerSheet({ onClose }: { onClose: () => void }) {
 
   const disconnected = phase === "reconnecting" || phase === "error";
   const bannerError = selection?.phase === "error" ? selection.error : disconnected ? error : null;
+  const signedIn = sessionMode === "account";
+  const ownCustomName = defaultOwnDeviceName(customDeviceName, isTablet);
+  const otherDevices = useMemo(
+    () =>
+      activeDevice
+        ? devices.filter(
+            (d) => !(d.deviceId === activeDevice.deviceId && d.instanceId === activeDevice.instanceId)
+          )
+        : devices,
+    [devices, activeDevice]
+  );
+
+  const heroTitle = activeDevice
+    ? activeDevice.local
+      ? ownCustomName
+        ? `${localLabel} (${ownCustomName})`
+        : localLabel
+      : activeDevice.name
+    : ownCustomName
+    ? `${localLabel} (${ownCustomName})`
+    : localLabel;
+
+  const heroSubtitle = activeDevice
+    ? currentTrack
+      ? `${activeDevice.active && playingElsewhere ? "Playing remotely" : localPlaying ? "Playing" : "Paused"} · ${currentTrack.title}`
+      : activeDevice.status
+    : currentTrack
+    ? `${localPlaying ? "Playing on this device" : "Ready on this device"} · ${currentTrack.title}`
+    : signedIn
+    ? `${localOsLabel} · Local playback`
+    : `${localOsLabel} · Local device`;
+
+  const openAudioOutput = () => {
+    void Haptics.selectionAsync().catch(() => undefined);
+    onClose();
+    useUI.getState().setOutputPickerOpen(true);
+  };
 
   return (
     <Modal
@@ -112,7 +199,7 @@ function DevicePickerSheet({ onClose }: { onClose: () => void }) {
           style={[
             styles.sheet,
             {
-              backgroundColor: theme.panel,
+              backgroundColor: theme.surface,
               borderColor: theme.hairlineStrongColor,
               paddingBottom: Math.max(22, insets.bottom + 12),
             },
@@ -124,20 +211,24 @@ function DevicePickerSheet({ onClose }: { onClose: () => void }) {
 
           <View style={styles.header}>
             <View style={styles.headerTitleRow}>
-              <MonitorSpeaker
-                size={20}
-                color={playingElsewhere ? theme.successGreen : theme.accent}
-              />
+              <View style={[styles.headerBadge, { backgroundColor: theme.panel, borderColor: theme.hairlineColor }]}>
+                <MonitorSpeaker
+                  size={18}
+                  color={playingElsewhere ? theme.successGreen : theme.accent}
+                />
+              </View>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.title, { color: theme.inkHi }]}>Connect to a device</Text>
                 <Text style={[styles.subtitle, { color: theme.inkDim }]} numberOfLines={1}>
                   {phase === "connected"
                     ? playingElsewhere
                       ? "Listening remotely — select a device to switch"
-                      : "Choose where GAAN plays your music"
+                      : "Control GAAN playback across your devices"
+                    : !signedIn
+                    ? `Playing locally on ${localLabel.toLowerCase()}`
                     : phase === "connecting"
                     ? "Connecting playback sync…"
-                    : "Playback sync disconnected"}
+                    : "Offline mode — local playback active"}
                 </Text>
               </View>
             </View>
@@ -146,9 +237,9 @@ function DevicePickerSheet({ onClose }: { onClose: () => void }) {
               hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel="Close device picker"
-              style={styles.closeBtn}
+              style={[styles.closeBtn, { backgroundColor: theme.panel, borderColor: theme.hairlineColor }]}
             >
-              <X size={20} color={theme.inkDim} />
+              <X size={16} color={theme.inkHi} />
             </Pressable>
           </View>
 
@@ -157,8 +248,8 @@ function DevicePickerSheet({ onClose }: { onClose: () => void }) {
               style={[
                 styles.errorBanner,
                 {
-                  backgroundColor: theme.elevated,
-                  borderColor: theme.warningAmber,
+                  backgroundColor: theme.panel,
+                  borderColor: `${theme.warningAmber}88`,
                 },
               ]}
             >
@@ -167,8 +258,8 @@ function DevicePickerSheet({ onClose }: { onClose: () => void }) {
                 {selection?.phase === "error"
                   ? selection.error
                   : error === "PLAYBACK_DEVICE_REVOKED"
-                  ? "This phone was removed from playback devices."
-                  : "Playback sync is offline. Check your connection and try again."}
+                  ? "This device was removed from synced playback devices."
+                  : "Playback sync is offline. Local playback stays available."}
               </Text>
               {error !== "PLAYBACK_DEVICE_REVOKED" && (
                 <Pressable
@@ -195,121 +286,219 @@ function DevicePickerSheet({ onClose }: { onClose: () => void }) {
             </View>
           ) : null}
 
-          <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-            {devices.length === 0 ? (
-              <View style={[styles.emptyBox, { borderColor: theme.hairlineColor }]}>
-                <Smartphone size={26} color={theme.inkDim} />
-                <Text style={[styles.emptyTitle, { color: theme.inkHi }]}>
-                  No registered playback devices
+          <ScrollView style={styles.list} contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
+            {/* Current active playback hero card */}
+            <View
+              style={[
+                styles.heroCard,
+                {
+                  backgroundColor: `${theme.successGreen}16`,
+                  borderColor: `${theme.successGreen}55`,
+                },
+              ]}
+            >
+              <View style={[styles.heroIconWrap, { backgroundColor: `${theme.successGreen}24` }]}>
+                <DeviceTypeIcon
+                  type={activeDevice?.type}
+                  isLocalTablet={activeDevice ? activeDevice.local && isTablet : isTablet}
+                  size={22}
+                  color={theme.successGreen}
+                />
+              </View>
+              <View style={styles.rowBody}>
+                <View style={styles.heroKickerRow}>
+                  <AudioLines size={12} color={theme.successGreen} />
+                  <Text style={[styles.heroKicker, { color: theme.successGreen }]}>
+                    {playingElsewhere ? "Listening remotely" : "Current device"}
+                  </Text>
+                </View>
+                <Text style={[styles.heroTitle, { color: theme.inkHi }]} numberOfLines={1}>
+                  {heroTitle}
                 </Text>
-                <Text style={[styles.emptyNote, { color: theme.inkDim }]}>
-                  Sign in with an account and stay online to see your phone and other GAAN devices here.
+                <Text style={[styles.heroSubtitle, { color: theme.inkDim }]} numberOfLines={1}>
+                  {heroSubtitle}
                 </Text>
               </View>
-            ) : (
-              devices.map((dev) => {
-                const Icon = deviceTypeIcon(dev.type);
-                const rowConnecting =
-                  selection?.deviceId === dev.deviceId && selection.phase === "connecting";
-                const rowSuccess =
-                  selection?.deviceId === dev.deviceId && selection.phase === "success";
-                const disabled =
-                  !dev.selectable ||
-                  selection?.phase === "connecting" ||
-                  retrying;
-                const rowColor = dev.active
-                  ? theme.successGreen
-                  : dev.online
-                  ? theme.inkHi
-                  : theme.inkFaint;
+              <View style={[styles.livePill, { backgroundColor: `${theme.successGreen}24` }]}>
+                <View style={[styles.liveDot, { backgroundColor: theme.successGreen }]} />
+                <Text style={[styles.livePillText, { color: theme.successGreen }]}>Active</Text>
+              </View>
+            </View>
 
-                return (
-                  <Pressable
-                    key={`${dev.deviceId}:${dev.instanceId}`}
-                    disabled={disabled}
-                    onPress={() => {
-                      void Haptics.selectionAsync().catch(() => undefined);
-                      void selectDevice(dev.deviceId);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${dev.local ? "This phone" : dev.name}, ${dev.status}`}
-                    accessibilityState={{
-                      disabled,
-                      selected: dev.active,
-                      busy: rowConnecting,
-                    }}
-                    style={[
-                      styles.row,
-                      {
-                        backgroundColor: dev.active ? theme.selectedTint : "transparent",
-                        borderColor: dev.active ? theme.successGreen : theme.hairlineColor,
-                        opacity: !dev.online ? 0.5 : 1,
-                      },
-                    ]}
-                  >
-                    <View style={styles.rowIconWrap}>
-                      {dev.active ? (
-                        <BarChart3 size={20} color={theme.successGreen} />
-                      ) : (
-                        <Icon size={20} color={rowColor} />
-                      )}
-                    </View>
+            {/* Other / selectable GAAN Connect devices (active device already displayed in Hero Card above) */}
+            {otherDevices.length > 0 ? (
+              <View style={styles.sectionBlock}>
+                <Text style={[styles.sectionTitle, { color: theme.inkDim }]}>
+                  {activeDevice ? "SELECT ANOTHER DEVICE" : "SELECT A DEVICE"}
+                </Text>
+                {otherDevices.map((dev) => {
+                  const rowConnecting =
+                    selection?.deviceId === dev.deviceId && selection.phase === "connecting";
+                  const rowSuccess =
+                    selection?.deviceId === dev.deviceId && selection.phase === "success";
+                  const disabled =
+                    !dev.selectable ||
+                    selection?.phase === "connecting" ||
+                    retrying;
+                  const rowColor = dev.active
+                    ? theme.successGreen
+                    : dev.online
+                    ? theme.inkHi
+                    : theme.inkFaint;
 
-                    <View style={styles.rowBody}>
-                      <View style={styles.rowTitleLine}>
+                  const displayName = dev.local
+                    ? dev.name === localLabel || dev.name === "This phone"
+                      ? localLabel
+                      : `${localLabel} (${dev.name})`
+                    : dev.name;
+
+                  return (
+                    <Pressable
+                      key={`${dev.deviceId}:${dev.instanceId}`}
+                      disabled={disabled}
+                      onPress={() => {
+                        void Haptics.selectionAsync().catch(() => undefined);
+                        void selectDevice(dev.deviceId);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${dev.local ? localLabel : dev.name}, ${dev.status}`}
+                      accessibilityState={{
+                        disabled,
+                        selected: dev.active,
+                        busy: rowConnecting,
+                      }}
+                      style={[
+                        styles.row,
+                        {
+                          backgroundColor: dev.active ? `${theme.successGreen}12` : theme.panel,
+                          borderColor: dev.active ? theme.successGreen : theme.hairlineColor,
+                          opacity: !dev.online ? 0.55 : 1,
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.rowIconWrap,
+                          { backgroundColor: dev.active ? `${theme.successGreen}22` : theme.surface },
+                        ]}
+                      >
+                        {dev.active ? (
+                          <AudioLines size={18} color={theme.successGreen} />
+                        ) : (
+                          <DeviceTypeIcon
+                            type={dev.type}
+                            isLocalTablet={dev.local && isTablet}
+                            size={18}
+                            color={rowColor}
+                          />
+                        )}
+                      </View>
+
+                      <View style={styles.rowBody}>
+                        <View style={styles.rowTitleLine}>
+                          <Text
+                            style={[styles.rowName, { color: rowColor }]}
+                            numberOfLines={1}
+                          >
+                            {displayName}
+                          </Text>
+                        </View>
                         <Text
-                          style={[styles.rowName, { color: rowColor }]}
+                          style={[
+                            styles.rowStatus,
+                            {
+                              color: dev.active
+                                ? theme.successGreen
+                                : !dev.online
+                                ? theme.inkFaint
+                                : theme.inkDim,
+                            },
+                          ]}
                           numberOfLines={1}
                         >
-                          {dev.local
-                            ? dev.name === "This phone"
-                              ? "This phone"
-                              : `This phone (${dev.name})`
-                            : dev.name}
+                          {rowConnecting
+                            ? "Connecting…"
+                            : rowSuccess
+                            ? "Switched playback"
+                            : dev.status}
+                          {dev.platform ? ` · ${dev.platform}` : ""}
                         </Text>
                       </View>
-                      <Text
-                        style={[
-                          styles.rowStatus,
-                          {
-                            color: dev.active
-                              ? theme.successGreen
-                              : !dev.online
-                              ? theme.inkFaint
-                              : theme.inkDim,
-                          },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {rowConnecting
-                          ? "Connecting…"
-                          : rowSuccess
-                          ? "Switched playback"
-                          : dev.status}
-                        {dev.platform ? ` · ${dev.platform}` : ""}
-                      </Text>
-                    </View>
 
-                    <View style={styles.rowTrail}>
-                      {rowConnecting ? (
-                        <ActivityIndicator size="small" color={theme.accent} />
-                      ) : rowSuccess || dev.active ? (
-                        <Check size={18} color={theme.successGreen} />
-                      ) : null}
-                    </View>
-                  </Pressable>
-                );
-              })
-            )}
+                      <View style={styles.rowTrail}>
+                        {rowConnecting ? (
+                          <ActivityIndicator size="small" color={theme.accent} />
+                        ) : rowSuccess || dev.active ? (
+                          <Check size={18} color={theme.successGreen} />
+                        ) : null}
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
 
-            {devices.length > 0 && otherOnline === 0 && !disconnected ? (
-              <View style={[styles.hintCard, { borderColor: theme.hairlineColor }]}>
-                <Text style={[styles.hintTitle, { color: theme.inkHi }]}>
-                  Looking for another device?
+            {/* Audio output route shortcut (Bluetooth / AirPlay / Speaker) */}
+            <Pressable
+              onPress={openAudioOutput}
+              accessibilityRole="button"
+              accessibilityLabel="Switch audio output device"
+              style={({ pressed }) => [
+                styles.outputCard,
+                {
+                  backgroundColor: pressed ? theme.selectedTint : theme.panel,
+                  borderColor: theme.hairlineColor,
+                },
+              ]}
+            >
+              <View style={[styles.rowIconWrap, { backgroundColor: theme.surface }]}>
+                <Headphones size={18} color={theme.inkHi} />
+              </View>
+              <View style={styles.rowBody}>
+                <Text style={[styles.rowName, { color: theme.inkHi }]}>Audio output</Text>
+                <Text style={[styles.rowStatus, { color: theme.inkDim }]}>
+                  {Platform.OS === "ios"
+                    ? "AirPlay, Bluetooth & speaker"
+                    : "Bluetooth, headphones & phone speaker"}
                 </Text>
-                <Text style={[styles.hintNote, { color: theme.inkDim }]}>
-                  Open GAAN on your computer or another phone with the same account to control it from here.
-                </Text>
+              </View>
+              <ChevronRight size={17} color={theme.inkDim} />
+            </Pressable>
+
+            {/* Sign-in / multi-device hint */}
+            {!signedIn ? (
+              <View style={[styles.hintCard, { backgroundColor: theme.panel, borderColor: theme.hairlineColor }]}>
+                <View style={styles.hintBody}>
+                  <Text style={[styles.hintTitle, { color: theme.inkHi }]}>
+                    Sync across your devices
+                  </Text>
+                  <Text style={[styles.hintNote, { color: theme.inkDim }]}>
+                    Sign in to control playback between GAAN desktop, tablets, and your phone.
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => {
+                    onClose();
+                    useUI.getState().openAccountModal("signin");
+                  }}
+                  style={[styles.signInBtn, { backgroundColor: theme.primary }]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Sign in to sync devices"
+                >
+                  <LogIn size={13} color={theme.onPrimary} />
+                  <Text style={[styles.signInBtnText, { color: theme.onPrimary }]}>Sign in</Text>
+                </Pressable>
+              </View>
+            ) : (devices.length === 0 || otherOnline === 0) && !disconnected ? (
+              <View style={[styles.hintCard, { backgroundColor: theme.panel, borderColor: theme.hairlineColor }]}>
+                <View style={styles.hintBody}>
+                  <Text style={[styles.hintTitle, { color: theme.inkHi }]}>
+                    Looking for another device?
+                  </Text>
+                  <Text style={[styles.hintNote, { color: theme.inkDim }]}>
+                    Open GAAN on your computer or another mobile device with the same account to transfer playback.
+                  </Text>
+                </View>
               </View>
             ) : null}
           </ScrollView>
@@ -336,7 +525,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: RADII.xl,
     borderTopRightRadius: RADII.xl,
     borderTopWidth: StyleSheet.hairlineWidth,
-    maxHeight: "78%",
+    maxHeight: "82%",
   },
   handleWrap: {
     alignItems: "center",
@@ -344,7 +533,7 @@ const styles = StyleSheet.create({
     paddingBottom: 2,
   },
   handle: {
-    width: 36,
+    width: 38,
     height: 4,
     borderRadius: 2,
   },
@@ -353,8 +542,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 18,
-    paddingTop: 8,
-    paddingBottom: 12,
+    paddingTop: 10,
+    paddingBottom: 14,
     gap: 10,
   },
   headerTitleRow: {
@@ -364,26 +553,37 @@ const styles = StyleSheet.create({
     gap: 12,
     minWidth: 0,
   },
+  headerBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   title: {
-    fontSize: 17,
-    fontWeight: "700",
+    fontSize: 18,
+    fontWeight: "800",
+    letterSpacing: -0.2,
   },
   subtitle: {
     fontSize: 12.5,
     marginTop: 2,
   },
   closeBtn: {
-    minWidth: TOUCH_TARGET_MIN,
-    minHeight: TOUCH_TARGET_MIN,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
   },
   errorBanner: {
     marginHorizontal: 16,
-    marginBottom: 10,
+    marginBottom: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    borderRadius: RADII.md,
+    borderRadius: RADII.lg,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
@@ -396,7 +596,7 @@ const styles = StyleSheet.create({
   },
   retryBtn: {
     minHeight: 34,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     borderRadius: RADII.pill,
     flexDirection: "row",
     alignItems: "center",
@@ -407,25 +607,98 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   list: {
-    maxHeight: 380,
+    maxHeight: 460,
   },
   listContent: {
-    paddingHorizontal: 14,
-    paddingBottom: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    gap: 12,
+  },
+  heroCard: {
+    borderRadius: RADII.xl,
+    borderWidth: 1,
+    padding: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  heroIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  heroKickerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  heroKicker: {
+    fontSize: 11,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    letterSpacing: 0.6,
+  },
+  heroTitle: {
+    fontSize: 15.5,
+    fontWeight: "800",
+    marginTop: 2,
+  },
+  heroSubtitle: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  livePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADII.pill,
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  livePillText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  sectionBlock: {
     gap: 8,
   },
+  sectionTitle: {
+    fontSize: 11,
+    fontWeight: "700",
+    letterSpacing: 0.7,
+    paddingHorizontal: 4,
+  },
   row: {
-    minHeight: 58,
-    paddingHorizontal: 14,
+    minHeight: 60,
+    paddingHorizontal: 12,
     paddingVertical: 10,
-    borderRadius: RADII.md,
+    borderRadius: RADII.lg,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
   },
+  outputCard: {
+    minHeight: 58,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: RADII.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
   rowIconWrap: {
-    width: 28,
+    width: 36,
+    height: 36,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -451,28 +724,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  emptyBox: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: RADII.md,
-    padding: 20,
-    alignItems: "center",
-    gap: 8,
-  },
-  emptyTitle: {
-    fontSize: 14.5,
-    fontWeight: "700",
-  },
-  emptyNote: {
-    fontSize: 12.5,
-    textAlign: "center",
-    lineHeight: 18,
-  },
   hintCard: {
-    marginTop: 4,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: RADII.md,
-    padding: 12,
-    gap: 4,
+    borderRadius: RADII.lg,
+    padding: 13,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  hintBody: {
+    flex: 1,
+    gap: 3,
   },
   hintTitle: {
     fontSize: 13,
@@ -481,5 +743,17 @@ const styles = StyleSheet.create({
   hintNote: {
     fontSize: 12,
     lineHeight: 17,
+  },
+  signInBtn: {
+    minHeight: 34,
+    paddingHorizontal: 12,
+    borderRadius: RADII.pill,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  signInBtnText: {
+    fontSize: 12,
+    fontWeight: "700",
   },
 });

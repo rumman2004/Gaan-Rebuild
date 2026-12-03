@@ -231,4 +231,27 @@ describe("Phase 4 & 5 remote indicator, ConnectDeviceButton, DevicePickerModal, 
       screen.getByText("Ends multi-device playback on this phone (keeps your account signed in)")
     ).toBeTruthy();
   });
+
+  test("DevicePickerModal always displays current own device and Audio output shortcut even when offline or guest", async () => {
+    await act(async () => {
+      await stopPlaybackCoordinator(true);
+      useSession.setState({ mode: "guest", userId: null });
+      usePlayback.setState({
+        phase: "signed-out",
+        deviceId: null,
+        instanceId: null,
+        devices: [],
+        state: null,
+        deviceName: "Pixel 8",
+      });
+      useUI.getState().openDevicePicker();
+    });
+    await render(<DevicePickerModal />);
+
+    expect(screen.getByText("Connect to a device")).toBeTruthy();
+    expect(screen.getByText("Current device")).toBeTruthy();
+    expect(screen.getByText("This phone (Pixel 8)")).toBeTruthy();
+    expect(screen.getByText("Audio output")).toBeTruthy();
+    expect(screen.getByLabelText("Sign in to sync devices")).toBeTruthy();
+  });
 });
