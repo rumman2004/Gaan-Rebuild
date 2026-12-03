@@ -469,18 +469,22 @@ public class GaanAudioModule: Module {
   }
 
   private func buildAudioMix(for track: AVAssetTrack) -> AVAudioMix? {
+    let unmanagedWrapper = Unmanaged.passRetained(TapWrapper(eqContext))
     var callbacks = MTAudioProcessingTapCallbacks(
       version: kMTAudioProcessingTapCallbacksVersion_0,
-      clientInfo: Unmanaged.passRetained(TapWrapper(eqContext)).toOpaque(),
+      clientInfo: unmanagedWrapper.toOpaque(),
       init: tapInit,
       finalize: tapFinalize,
       prepare: tapPrepare,
       unprepare: tapUnprepare,
       process: tapProcess
     )
-    var tap: Unmanaged<MTAudioProcessingTap>? = nil
+    var tap: MTAudioProcessingTap?
     let err = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
-    guard err == noErr, let createdTap = tap?.takeRetainedValue() else { return nil }
+    guard err == noErr, let createdTap = tap else {
+      unmanagedWrapper.release()
+      return nil
+    }
     let params = AVMutableAudioMixInputParameters(track: track)
     params.audioTapProcessor = createdTap
     let mix = AVMutableAudioMix()
