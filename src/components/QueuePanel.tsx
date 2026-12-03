@@ -3,7 +3,7 @@
  * Features rounded pop-up QueueSheetModal with swipe-down handle, Smart Shuffle, +AI Recs,
  * AutoPlay toggle, reorder up/down controls, remove/clear, and Recently Played tab.
  */
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
   Animated,
   FlatList,
@@ -13,6 +13,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -401,22 +402,32 @@ export function QueuePanel({
 export function QueueSheetModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const dragY = useRef(new Animated.Value(0)).current;
+  const closingRef = useRef(false);
+  const wasVisibleRef = useRef(false);
 
-  useEffect(() => {
-    if (visible) dragY.setValue(0);
-  }, [visible, dragY]);
+  if (visible && !wasVisibleRef.current) {
+    closingRef.current = false;
+    dragY.setValue(0);
+  }
+  wasVisibleRef.current = visible;
 
   const dismissSheet = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     Animated.timing(dragY, {
-      toValue: 520,
+      toValue: Math.max(height, 640),
       duration: 160,
       useNativeDriver: true,
-    }).start(() => {
-      dragY.setValue(0);
-      onClose();
+    }).start(({ finished }) => {
+      if (finished) {
+        onClose();
+      } else {
+        closingRef.current = false;
+      }
     });
-  }, [dragY, onClose]);
+  }, [dragY, height, onClose]);
 
   const dismissSheetRef = useRef(dismissSheet);
   dismissSheetRef.current = dismissSheet;

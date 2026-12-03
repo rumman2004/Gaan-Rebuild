@@ -166,12 +166,21 @@ export function NowPlayingModal() {
   const lyricsOffset = useLyricsOffset(track?.id);
 
   const dragY = useRef(new Animated.Value(0)).current;
+  const closingRef = useRef(false);
+  const wasOpenRef = useRef(false);
+
+  if (open && !wasOpenRef.current) {
+    closingRef.current = false;
+    dragY.setValue(0);
+  }
+  wasOpenRef.current = open;
 
   useEffect(() => {
-    if (open) {
-      dragY.setValue(0);
+    if (!open) {
+      setQueueOpen(false);
+      setMode("art");
     }
-  }, [open, dragY]);
+  }, [open]);
 
   useEffect(() => {
     if (!open || !track || (mode !== "lyrics" && !isTabletLandscape)) {
@@ -192,15 +201,18 @@ export function NowPlayingModal() {
   modeRef.current = mode;
 
   const dismissSmoothly = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     Animated.timing(dragY, {
       toValue: height,
       duration: 170,
       useNativeDriver: true,
-    }).start(() => {
-      dragY.setValue(0);
-      setQueueOpen(false);
-      setMode("art");
-      close();
+    }).start(({ finished }) => {
+      if (finished) {
+        close();
+      } else {
+        closingRef.current = false;
+      }
     });
   }, [dragY, height, close]);
 
@@ -307,6 +319,20 @@ export function NowPlayingModal() {
   return (
     <Modal visible transparent animationType="slide" onRequestClose={dismissSmoothly}>
       <View style={styles.modalBackdrop}>
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor: "#000000",
+              opacity: dragY.interpolate({
+                inputRange: [0, Math.max(1, height * 0.85)],
+                outputRange: [0.45, 0],
+                extrapolate: "clamp",
+              }),
+            },
+          ]}
+        />
         <Animated.View
           style={[
             styles.root,
@@ -617,7 +643,7 @@ export function NowPlayingModal() {
 const styles = StyleSheet.create({
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.45)",
+    backgroundColor: "transparent",
   },
   root: {
     flex: 1,
