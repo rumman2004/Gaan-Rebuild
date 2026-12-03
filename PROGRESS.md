@@ -60,3 +60,89 @@ The five fencing fixes have offline regression coverage, but real-device verific
   - Documented all live multi-device scenarios (`NOT RUN`) and `Global Auth logout` (`BLOCKED`) in [MOBILE_TEST_CHECKLIST.md](MOBILE_TEST_CHECKLIST.md).
   - Verified cleanly offline: `tsc --noEmit` (0 errors), `eslint .` (0 errors), `jest` (**16 suites, 82/82 tests passed**), Android `:gaan-audio:compileDebugKotlin` + `@react-native-community/netinfo` Gradle compilation (`BUILD SUCCESSFUL`), and iOS `expo-modules-autolinking` resolution.
   - Desktop project (`D:\Rumman Ahmed\Projects\depolyed\gaan desktop`) remained strictly unmodified (`git status` clean).
+
+---
+
+## Status Report (`7f60fcf..HEAD` / Mobile `wip/native-fencing`, v1.30)
+
+### 1. CURRENT STATE
+- **Desktop (`D:\Rumman Ahmed\Projects\depolyed\gaan desktop`)**: branch `main`, HEAD `ec6dc4fe59768cbd29bbb367cfbab032254c3e5d`, working tree clean (no modified tracked files; untracked/ignored paths only: `.env`, `.test-build/`, `dist-electron/`, `dist/`, `node_modules/`, `release/`, `website/dist/`, `website/node_modules/`).
+- **Mobile (`D:\Rumman Ahmed\Projects\depolyed\Gaan IOS`)**: branch `wip/native-fencing`, HEAD prior to this `PROGRESS.md` commit `91eabe9` (`chore: bump app version to 1.30`), working tree clean (ignored local paths only: `.c/`, `.env`, `.expo/`, `android/`, `modules/gaan-audio/android/.gradle/`, `modules/gaan-audio/android/build/`, `node_modules/`).
+
+### 2. DONE, BY PHASE
+- **Audit**: **IMPLEMENTED** — Desktop `AI_POOL_DESIGN.md` (`7f60fcf`, updated in `ec6dc4f`), `AI_POOL_RUNBOOK.md` (`ec6dc4f`). `RECS_DESIGN.md` does not exist yet (**NOT STARTED**).
+- **`user_data` key-leak fix**: **IMPLEMENTED + TESTED** — Desktop (`fc69e06`: `src/lib/settingsPrivacy.ts`, `src/stores/settings.ts`, `electron/cloud-payload.ts`, `electron/persist.ts`, `electron/sync-merge.ts`, `electron/sync.ts`, `src/lib/aiRecs.ts`, `src/views/SettingsView.tsx`, `.env.example`, `.github/workflows/build-*.yml`, `tests/merge.test.mjs`, `tests/security-hardening.test.mjs`) and Mobile (`048dd86`: `src/utils/settingsPrivacy.ts`, `src/store/settings.ts`, `src/services/storage.ts`, `src/utils/cloudPayload.ts`, `src/utils/syncMerge.ts`, `src/services/aiRecs.ts`, `src/screens/SettingsScreen.tsx`, `app.config.ts`, `src/utils/config.ts`, `.env.example`, `README.md`, `__tests__/settingsPrivacy.test.ts`).
+- **Migration `0008` and later**: **IMPLEMENTED + TESTED** (offline PGlite; operator-reported test-project apply; **NOT DEPLOYED** to production) — `supabase/migrations/0008-ai-provider-pool.sql`, `supabase/schema.sql`, `tests/ai-pool-sql.test.mjs` (`342e158`).
+- **Edge Functions**: **NOT STARTED** (`supabase/functions/` does not exist; `tag-tracks`, `reco-labels`, `smart-playlist` not implemented).
+- **Desktop client (pool + compact recs)**: Direct-provider HTTP code still exists in `src/lib/aiRecs.ts` (`IMPLEMENTED` for key-scrub compatibility); Edge pool client & compact Home taste summary are **NOT STARTED**.
+- **Mobile client (`Gaan IOS`)**: Playback sync, fencing, SeekBar/wave GPU perf fixes, close-flash fix, Queue pop-up, version bump `1.30`, and key-leak scrub **IMPLEMENTED + TESTED** (`855fe69..91eabe9`); Edge pool client & compact Home taste summary **NOT STARTED**.
+- **Tests**: Desktop `tests/ai-pool-sql.test.mjs` (5/5 pass), `tests/merge.test.mjs` + `tests/security-hardening.test.mjs` (32/32 combined pass); Mobile 19 suites / 98 tests pass (`__tests__/settingsPrivacy.test.ts`, playback, UI, store tests).
+- **Docs**: `AI_POOL_DESIGN.md`, `AI_POOL_RUNBOOK.md`, `PROGRESS.md` (Desktop `ec6dc4f`), Mobile `README.md` (`048dd86`) & `PROGRESS.md`.
+
+### 3. KEY-LEAK FIX CHECKLIST
+- **Legacy field names (6)**: `geminiApiKey`, `groqApiKey`, `nvidiaApiKey`, `openrouterApiKey`, `cohereApiKey`, `openaiApiKey`.
+- **Legacy sync code paths**: Settings store persistence (`src/stores/settings.ts`, `src/store/settings.ts`), outgoing sync envelope builders (`electron/cloud-payload.ts`, `electron/sync.ts`, `src/utils/cloudPayload.ts`, `src/services/storage.ts`), incoming cloud merges (`electron/sync-merge.ts`, `src/utils/syncMerge.ts`), local settings backup files (`electron/persist.ts`, `src/services/storage.ts`).
+- **Scrub in migration `0008`**: Yes — idempotent `UPDATE public.user_data` subtracting only the six keys from `payload->'state'` on `store_name = 'settings'`, plus `BEFORE INSERT OR UPDATE` trigger `strip_legacy_ai_keys_from_settings()` (`supabase/migrations/0008-ai-provider-pool.sql:10-66`).
+- **Excluded from sync in both clients**: Yes (`settingsPrivacy.ts`, `cloudPayload`/`sync`, `syncMerge`, `storage`/`persist`).
+- **AI key inputs removed from Settings**: Yes (Desktop `src/views/SettingsView.tsx` in `fc69e06`; Mobile `src/screens/SettingsScreen.tsx` in `048dd86`).
+- **Local legacy keys deleted on launch**: Yes — both stores bumped to `version: 2` (`migrate` strips legacy fields on rehydration), `electron/persist.ts` scrubs persisted/backup settings, and Mobile `src/services/storage.ts` `scrubLegacyAiSettingsCopies()` runs before reading `"settings"` and cleans disk/backup/`AsyncStorage` copies.
+- **Rotation notice written**: Yes (`AI_POOL_DESIGN.md:137-145`, `AI_POOL_RUNBOOK.md:5-8`, Mobile `README.md:44-45`).
+- **Count-only verification query**: Documented in `AI_POOL_DESIGN.md:158-171` (counts rows matching `?` / `?|` over the six key names without selecting `payload` values).
+
+### 4. POOL AND RECOMMENDATION AMENDMENT
+- `ai_providers` table: **IMPLEMENTED + TESTED** (SQL schema + PGlite in `0008-ai-provider-pool.sql` / `tests/ai-pool-sql.test.mjs`).
+- `add_ai_key` / pool SQL functions (`ai_pool_add_provider`, `ai_pool_remove_provider`, `pool_pick`, `reserve_ai_user_request`): **IMPLEMENTED + TESTED** (`0008` + `tests/ai-pool-sql.test.mjs`).
+- Vault use (`vault.create_secret`, `vault.decrypted_secrets`, `vault.secrets`): **IMPLEMENTED + TESTED** (`0008`, `ai_providers` stores `vault_secret_id` only).
+- Adaptive limits (`learned_rpm`, `learned_rpd`, header parsing / AIMD / Edge reporting): DB columns in `0008` **IMPLEMENTED + TESTED**; Edge runtime updater **NOT STARTED**.
+- `ai-admin` Edge Function: **NOT STARTED** (explicitly superseded by SQL-only key management in `AI_POOL_DESIGN.md:13-22`).
+- `tag_queue` & budget-aware drain: `tag_queue` + `tag_queue_claim` SQL **IMPLEMENTED + TESTED** (`0008` + `tests/ai-pool-sql.test.mjs`); Edge batch drain caller **NOT STARTED**.
+- Partial-tag scoring: **NOT STARTED**.
+- Degradation without AI: Existing local/deterministic fallbacks work (`src/lib/recs/`, `src/services/recs/`); pool-aware degraded status flow **NOT STARTED**.
+- Status object (`state`, `requested`, `served`, `deferred`, `taggedCoverage`, `aiStatus`, `retryAfterMs`): Contract in `AI_POOL_DESIGN.md:410-418`; implementation **NOT STARTED**.
+- `smart-playlist` fallback/error contract: **NOT STARTED**.
+- Quality guardrails: Schema/vocab contracts in `AI_POOL_DESIGN.md:425-437`; runtime Edge validation **NOT STARTED**.
+- Offline eval script: `scripts/recs-qa.mjs` exists (`IMPLEMENTED` for Phase-21 Home feed); pool-tag offline eval script **NOT STARTED**.
+- Admin screen on Desktop / Mobile: **NOT STARTED** (explicitly prohibited by `AI_POOL_DESIGN.md:13-22`).
+
+### 5. MIGRATIONS
+- `0001-username-charset.sql` through `0005-advisor-fixes.sql`: Baseline pre-existing schema.
+- `0006-playback-devices.sql`, `0007-playback-cleanup.sql`: User-reported deployed on Supabase; live verification **NOT RUN**.
+- `0008-ai-provider-pool.sql`: Scrubs legacy AI keys from `user_data`, installs `strip_legacy_ai_keys_from_settings()` trigger, creates `admin_users`, `ai_pool_config`, `provider_defaults`, `provider_free_models`, `ai_quota_groups`, `ai_providers`, `ai_user_usage`, `track_tags`, `tag_queue` + RPCs + `gaan-ai-pool-retention` cron. Status: **Not deployed to production** (operator reported test-project run). Deploy order: `0006 -> 0007 -> 0008` (after Vault + `pg_cron` + encrypted backup). Rollback: disable `ai_pool_config.enabled = false`, pause cron, revoke AI grants, remove keys via `ai_pool_remove_provider`, never modify `0001`–`0007`.
+
+### 6. TEST RESULTS
+- **Desktop (`ec6dc4f`)**:
+  - `npm run typecheck` (`tsc --noEmit`): PASS (exit `0`).
+  - `npm run build` (`npm run typecheck && npm run build:electron && vite build`): PASS (exit `0`).
+  - Focused `node --test tests/ai-pool-sql.test.mjs tests/merge.test.mjs tests/security-hardening.test.mjs`: `32/32` PASS (exit `0`).
+  - Full `npm test`: `865` total, `859` pass, `6` fail (exit `1`) — 6 of the 8 historical baseline failures remain (`5` in `intro.test.mjs`, `1` in `ipc-fuzz.test.mjs`); the 2 historical `settings-view.test.mjs` failures now pass.
+  - Lint: No desktop lint script configured.
+- **Mobile (`91eabe9`, v1.30)**:
+  - `npm run typecheck`: PASS (`0` errors, exit `0`).
+  - `npm run lint`: PASS (`0` errors, `82` warnings, exit `0`).
+  - `npm test`: PASS (`19/19` suites, `98/98` tests, exit `0`).
+  - APK build & live emulator verification on `emulator-5554` passed prior to version-string-only bump `91eabe9`.
+
+### 7. SECURITY REVIEW
+- **No service role key in any client**: Verified `SUPABASE_SERVICE` / `service_role` absent from Desktop `src/`, `electron/`, `.github/`, and Mobile `src/`, `app.config.ts`.
+- **No tracked `.env` or secret keys**: `.env` is gitignored in both repos; Mobile git history contains only UI placeholder hints (`nvapi-…`) and test fixture dummy values (`nvapi-test-123`, `sk-or-v1-test-456` in `__tests__/aiHomeAndCrate.test.tsx`).
+- **RLS & grants in `0008` (as written)**: All 9 new tables enable RLS with `_deny_client_access` (`FOR ALL TO anon, authenticated USING (false) WITH CHECK (false)`) and `REVOKE ALL ... FROM public, anon, authenticated`. `is_admin()` & `reserve_ai_user_request()` are `SECURITY DEFINER` with `search_path = pg_catalog, public` granted to `authenticated`. `ai_pool_add_provider`, `ai_pool_remove_provider`, `pool_pick`, `tag_queue_claim`, and `ai_pool_retention_cleanup` are revoked from `public, anon, authenticated` and restricted to `service_role` (`auth.role() <> 'service_role'` raises exception). Direct-provider HTTP code remains in `src/lib/aiRecs.ts` and `src/services/aiRecs.ts` (though key inputs/env seeds are removed) until Edge Functions replace it.
+
+### 8. DEVIATIONS AND DECISIONS
+- `Gaan IOS` bumped to version `"1.30"` (`91eabe9`) across `package.json`, `app.config.ts`, `android/app/build.gradle`, `updates.ts`, `lifecycle.ts`, and `__tests__/setup.ts`, with `updates.ts` `parts()` extended to support 2-part versions (`X.Y`).
+- Desktop repository remained untouched (read-only); `Gaan IOS/PROGRESS.md` records this report, and Mobile repo is wired to `https://github.com/rumman2004/Gaan-Rebuild.git` merging the initial GitHub `LICENSE` commit without `.env` or `.gradle`.
+
+### 9. BLOCKERS AND RISKS
+- `ai_providers`, `provider_defaults`, and `provider_free_models` remain unseeded (`ai_pool_config.enabled = false`) until official provider docs & free-tier rate limits are verified.
+- Live Supabase verification (`LIVE_TEST_RUNBOOK.md`, `MOBILE_TEST_CHECKLIST.md`) and iOS native compilation remain `NOT RUN` (Windows host).
+- Legacy AI keys previously saved in Settings or stored in Supabase historical backups remain exposed until revoked/rotated at providers.
+
+### 10. WHAT I MUST DO MANUALLY
+1. Revoke and regenerate all previously used provider keys (`Gemini`, `Groq`, `NVIDIA`, `OpenRouter`, `Cohere`, `OpenAI`) at each provider; rotate historical Supabase backup snapshots per policy.
+2. On production Supabase: take an encrypted backup, run the count-only verification query from `AI_POOL_DESIGN.md`, apply `0008-ai-provider-pool.sql` after `0006`/`0007`, verify all six legacy counts return `0`, and verify `gaan-ai-pool-retention` cron job is active.
+3. Verify official free-tier provider docs/models, seed `provider_defaults` and `provider_free_models`, add fresh provider keys via `ai_pool_add_provider(...)` as `service_role`, deploy future Edge Functions with secrets set via `supabase secrets set`, then flip `ai_pool_config.enabled = true`.
+4. Push desktop repo updates to `https://github.com/rumman2004/Gaan-Desktop.git` when ready (`Gaan IOS` mobile is pushed to `Gaan-Rebuild.git`).
+
+### 11. NEXT STEPS
+- **Next Phase**: Edge Functions (`supabase/functions/_shared/` + `tag-tracks`, `reco-labels`, `smart-playlist`) and `RECS_DESIGN.md`.
+- **First 3 tasks**: (1) Verify official provider docs & free-tier models/rate limits; (2) Write `RECS_DESIGN.md` & replace direct client provider calls with the Edge Function client + compact taste profile (`aiHomeRecs`); (3) Implement & test shared Edge pool adapters + `tag-tracks` / `reco-labels` / `smart-playlist`.
+- **Resume command**: `"continue from PROGRESS.md"`
