@@ -6,6 +6,7 @@
 import Constants from "expo-constants";
 import * as Linking from "expo-linking";
 import { create } from "zustand";
+import pkg from "../../package.json";
 import type { UpdateState } from "../types";
 
 export const DOWNLOAD_PAGE = "https://github.com/rumman2004/Gaan-Rebuild/releases/latest";
@@ -27,7 +28,7 @@ export function newerVersion(tag: string, current: string): string | null {
   return null;
 }
 
-const currentVersion = Constants.expoConfig?.version ?? "1.30";
+const currentVersion = pkg.version || Constants.expoConfig?.version || "1.30";
 
 interface UpdatesStore {
   state: UpdateState;

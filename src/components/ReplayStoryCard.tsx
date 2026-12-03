@@ -63,7 +63,7 @@ export const ReplayStoryCard = forwardRef<ViewShotRef, ReplayStoryCardProps>(fun
       <View style={styles.header}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <BrandLogo size={24} />
-          <BrandWordmark height={20} />
+          <BrandWordmark height={20} color="#FFFFFF" />
         </View>
         <View style={{ alignItems: "flex-end" }}>
           <Text style={styles.replayTag}>REPLAY</Text>

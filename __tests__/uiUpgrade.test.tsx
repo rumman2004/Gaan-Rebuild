@@ -9,11 +9,15 @@ import {
   GreetingHeaderSection,
   YourPlaylistsSection,
 } from "../src/components/sections";
+import { BrandWordmark } from "../src/components/BrandMark";
 import { THEMES } from "../src/theme";
 import { computeDynamicColors, contrastRatio, hexToRgb } from "../src/theme/colorContrast";
+import { useUpdates } from "../src/services/updates";
 import { useLibrary } from "../src/store/library";
 import { usePlayer } from "../src/store/player";
+import { useSettings } from "../src/store/settings";
 import { useUI } from "../src/store/ui";
+import pkg from "../package.json";
 
 const SAMPLE_ITEMS: HeroItem[] = [
   {
@@ -168,5 +172,28 @@ describe("UI Upgrade: Dynamic Theme, Hero Gallery, Sections & Floating Chrome", 
     expect(screen.getByText("Favorites")).toBeTruthy();
     await render(<DownloadsSection />);
     expect(screen.getByText("Offline downloads")).toBeTruthy();
+  });
+
+  test("BrandWordmark tints to inkHi in light mode and useUpdates reports package.json version", async () => {
+    const prevTheme = useSettings.getState().theme;
+    try {
+      await act(async () => {
+        useSettings.setState({ theme: "light" });
+      });
+      const lightTree = (await render(<BrandWordmark height={22} />)).toJSON() as {
+        props?: { style?: { tintColor?: string } };
+      };
+      expect(lightTree.props?.style?.tintColor).toBe(THEMES.light.inkHi);
+
+      const forcedTree = (await render(<BrandWordmark height={22} color="#FFFFFF" />)).toJSON() as {
+        props?: { style?: { tintColor?: string } };
+      };
+      expect(forcedTree.props?.style?.tintColor).toBe("#FFFFFF");
+      expect(useUpdates.getState().state.current).toBe(pkg.version);
+    } finally {
+      await act(async () => {
+        useSettings.setState({ theme: prevTheme });
+      });
+    }
   });
 });

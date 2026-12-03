@@ -1,10 +1,11 @@
 import type { ExpoConfig, ConfigContext } from "expo/config";
+import pkg from "./package.json";
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: "Gaan",
   slug: "gaan",
-  version: "1.30",
+  version: pkg.version,
   orientation: "default",
   icon: "./assets/icon.png",
   userInterfaceStyle: "automatic",

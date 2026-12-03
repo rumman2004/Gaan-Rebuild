@@ -1,6 +1,7 @@
 import * as Application from "expo-application";
 import NetInfo from "@react-native-community/netinfo";
 import { AppState, Platform } from "react-native";
+import pkg from "../../../package.json";
 import { getSupabaseClient, onAuthChanged, onPlaybackAuthChanged, sessionInfoSync } from "../auth";
 import { base64DecodeUtf8 } from "../../utils/crypto";
 import { getPlaybackIdentity, installPlaybackCrypto, newPlaybackUuid, playbackDeviceName, setPlaybackDeviceName, type PlaybackIdentity } from "./identity";
@@ -69,7 +70,7 @@ const environment: PlaybackEnvironment = {
   onNetwork: (listener) => NetInfo.addEventListener((state) => listener(state.isConnected !== false && state.isInternetReachable !== false)),
   transport: (identity) => new SupabasePlaybackTransport(identity),
   platform: Platform.OS,
-  appVersion: Application.nativeApplicationVersion ?? "1.30",
+  appVersion: pkg.version || Application.nativeApplicationVersion || "1.30",
 };
 
 const terminal = new Set(["PLAYBACK_DEVICE_REVOKED", "PLAYBACK_INSTANCE_REPLACED", "PLAYBACK_SESSION_EXPIRED", "PLAYBACK_AUTH_REQUIRED"]);

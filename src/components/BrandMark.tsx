@@ -4,6 +4,7 @@
 import React from "react";
 import { Image, StyleSheet, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
+import { useTheme } from "../theme";
 
 const logoPng = require("../assets/brand/Gaan-logo.png");
 const textPng = require("../assets/brand/Gaan-Text.png");
@@ -17,15 +18,22 @@ export function BrandIcon({ size = 28 }: { size?: number }) {
   return <Image source={iconPng} style={{ width: size, height: size, borderRadius: size * 0.22 }} resizeMode="contain" />;
 }
 
-export function BrandWordmark({ height = 20 }: { height?: number }) {
-  return <Image source={textPng} style={{ width: height * 3, height }} resizeMode="contain" />;
+export function BrandWordmark({ height = 20, color }: { height?: number; color?: string }) {
+  const theme = useTheme();
+  return (
+    <Image
+      source={textPng}
+      style={{ width: height * 3, height, tintColor: color ?? theme.inkHi }}
+      resizeMode="contain"
+    />
+  );
 }
 
-export function BrandHeader({ height = 26 }: { height?: number }) {
+export function BrandHeader({ height = 26, color }: { height?: number; color?: string }) {
   return (
     <View style={styles.row} accessibilityRole="header" accessibilityLabel="GAAN">
       <BrandLogo size={height} />
-      <BrandWordmark height={Math.round(height * 0.72)} />
+      <BrandWordmark height={Math.round(height * 0.72)} color={color} />
     </View>
   );
 }

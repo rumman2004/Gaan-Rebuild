@@ -129,8 +129,8 @@ subprojects { subproject ->
         `${marker}\n    externalNativeBuild {\n        cmake {\n            buildStagingDirectory = new File(rootDir.parentFile, ".c")\n        }\n    }\n    namespace 'com.gaan.music'`
       );
       cfg.modResults.contents = cfg.modResults.contents.replace(
-        /versionName "1\.1\.2"/,
-        `versionName "1.1.2"\n        externalNativeBuild {\n            cmake {\n                arguments("-DCMAKE_OBJECT_PATH_MAX=254")\n            }\n        }`
+        /versionName "([^"]+)"/,
+        `versionName "$1"\n        externalNativeBuild {\n            cmake {\n                arguments("-DCMAKE_OBJECT_PATH_MAX=254")\n            }\n        }`
       );
     }
     return cfg;
