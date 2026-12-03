@@ -166,7 +166,7 @@ jobs:
         run: |
           set -euo pipefail
           cd android
-          GRADLE_ARGS=(assembleRelease --no-daemon --max-workers=2)
+          GRADLE_ARGS=(assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a)
           if [ "${{ steps.signing.outputs.custom_signing }}" = "true" ]; then
             GRADLE_ARGS+=(
               "-Pandroid.injected.signing.store.file=${{ github.workspace }}/android/app/release.keystore"
