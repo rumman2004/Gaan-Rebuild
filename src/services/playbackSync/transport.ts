@@ -68,9 +68,65 @@ export class SupabasePlaybackTransport implements MobilePlaybackTransport {
     if (generation !== this.generation) throw new Error("PLAYBACK_SESSION_CHANGED");
     if (error) throw rpcError(error, status);
     if (action === "queue") return assertQueuePage(data);
-    const response = assertResponse(data);
+    // Postgres evaluates `d.device_id = s.active_device_id` as SQL NULL when no device is active yet.
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      const rec = data as Record<string, unknown>;
+      if (Array.isArray(rec.devices)) {
+        for (const item of rec.devices) {
+          if (item && typeof item === "object" && (item as Record<string, unknown>).active === null) {
+            (item as Record<string, unknown>).active = false;
+          }
+        }
+      }
+    }
+    let response;
+    try {
+      response = assertResponse(data);
+    } catch (err) {
+      const rec = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+      const diag: string[] = [];
+      if (rec) {
+        const st = rec.state && typeof rec.state === "object" ? (rec.state as Record<string, unknown>) : null;
+        if (!validState(st)) {
+          const badState = st
+            ? Object.entries(st)
+                .filter(([, val]) => val === undefined)
+                .map(([k]) => `${k}:undef`)
+            : ["not-obj"];
+          diag.push(
+            `validState=false(${badState.join(",")};track=${st?.track === null ? "null" : typeof st?.track};qp=${Array.isArray(st?.queuePreview) ? st.queuePreview.length : typeof st?.queuePreview})`
+          );
+        }
+        if (rec.command !== undefined && !validReceipt(rec.command)) {
+          diag.push(`validCommand=false(${rec.command === null ? "null" : typeof rec.command})`);
+        }
+        if (Array.isArray(rec.devices)) {
+          const devSummary = rec.devices.map((d) => {
+            if (!d || typeof d !== "object") return typeof d;
+            const o = d as Record<string, unknown>;
+            return `{type=${String(o.type)},plat=${typeof o.platform}:${String(o.platform ?? "").length},ver=${typeof o.appVersion}:${String(o.appVersion ?? "").length},nameLen=${String(o.name ?? "").length},vol=${typeof o.volume},seen=${typeof o.lastSeenMs},on=${typeof o.online},act=${typeof o.active}}`;
+          });
+          diag.push(`devices=${rec.devices.length}:${devSummary.join("|")}`);
+        } else {
+          diag.push(`devices=${typeof rec.devices}`);
+        }
+        if (Array.isArray(rec.commands)) {
+          const badCmds = rec.commands.filter((c) => !validReceipt(c)).length;
+          if (badCmds > 0) diag.push(`badCmds=${badCmds}/${rec.commands.length}`);
+        } else {
+          diag.push(`commands=${typeof rec.commands}`);
+        }
+        diag.push(`serverMs=${typeof rec.serverMs}:${String(rec.serverMs)}`);
+      }
+      console.warn(
+        `[Gaan] playback_request(${action}) invalid response shape:`,
+        rec ? `keys=${Object.keys(rec).join(",")} ${diag.join(" ")}` : typeof data
+      );
+      throw err;
+    }
     if (response.state.userId !== this.identity.userId ||
         response.state.topic !== `playback:${this.identity.userId}:${response.state.transportEpoch}`) {
+      console.warn(`[Gaan] playback_request(${action}) user/topic mismatch`);
       throw new Error("PLAYBACK_INVALID_RESPONSE");
     }
     return response;

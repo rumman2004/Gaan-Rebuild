@@ -330,21 +330,37 @@ class GaanAudioModule : Module() {
       block()
       return
     }
+    var thrown: Throwable? = null
     val latch = java.util.concurrent.CountDownLatch(1)
     mainHandler.post {
-      try { block() } finally { latch.countDown() }
+      try {
+        block()
+      } catch (t: Throwable) {
+        thrown = t
+      } finally {
+        latch.countDown()
+      }
     }
     latch.await(2, TimeUnit.SECONDS)
+    thrown?.let { throw it }
   }
 
   private fun runOnMainSyncBool(block: () -> Boolean): Boolean {
     if (Looper.myLooper() == Looper.getMainLooper()) return block()
     var result = false
+    var thrown: Throwable? = null
     val latch = java.util.concurrent.CountDownLatch(1)
     mainHandler.post {
-      try { result = block() } finally { latch.countDown() }
+      try {
+        result = block()
+      } catch (t: Throwable) {
+        thrown = t
+      } finally {
+        latch.countDown()
+      }
     }
     latch.await(2, TimeUnit.SECONDS)
+    thrown?.let { throw it }
     return result
   }
 

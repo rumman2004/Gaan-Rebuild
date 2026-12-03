@@ -2,7 +2,7 @@ import type { Track } from "../../types";
 import { sessionInfoSync } from "../auth";
 import { getMeasuredPositionSec, silenceAudio, syncPlaybackAudio } from "../audio";
 import { usePlayer } from "../../store/player";
-import { usePlayback, resetPlaybackStore } from "../../store/playback";
+import { isPlaybackBackendUnavailable, resetPlaybackStore, usePlayback } from "../../store/playback";
 import { inRoom } from "../../store/room";
 import { useSettings } from "../../store/settings";
 import { useUI } from "../../store/ui";
@@ -29,6 +29,7 @@ let coordinator: MobilePlaybackCoordinator | null = null;
 let stopSubscription: ((stopInstance?: boolean) => void) | null = null;
 let routingInstalled = false;
 let publishTimer: ReturnType<typeof setTimeout> | null = null;
+let leaseSyncChain: Promise<void> = Promise.resolve();
 const receiptListeners = new Set<(receipt: PlaybackCommandReceipt) => void>();
 
 export function onPlaybackReceipt(listener: (receipt: PlaybackCommandReceipt) => void): () => void {
@@ -139,6 +140,8 @@ async function applyState(
     if (useSettings.getState().playbackSpeed !== desired.playbackRate) {
       useSettings.setState({ playbackSpeed: desired.playbackRate });
     }
+    const baseState = coordinator?.getState() ?? usePlayback.getState();
+    await syncNativePlaybackLease({ ...baseState, state: _state, hasLease: true });
     await syncPlaybackAudio(desired.queue[desired.index] ?? null, desired.playing);
     if (desired.playing) await waitForAudio();
   }
@@ -276,6 +279,7 @@ function route(intent: PlaybackIntent): boolean {
   if (isPlaybackInternal() || !coordinator || inRoom()) return false;
   const playback = usePlayback.getState();
   if (sessionInfoSync().mode !== "account" && playback.phase === "signed-out") return false;
+  if (isPlaybackBackendUnavailable(playback)) return false;
   void send(intent).catch(showError);
   return true;
 }
@@ -388,7 +392,8 @@ export function installPlayerRouting(): void {
 
 function handleCoordinatorState(next: PlaybackLocalState): void {
   const isAccount = sessionInfoSync().mode === "account";
-  if (next.phase === "signed-out" && !isAccount) {
+  const localFallback = isPlaybackBackendUnavailable(next);
+  if ((next.phase === "signed-out" && !isAccount) || localFallback) {
     setPlaybackAudioAllowed(true);
   } else if (!next.hasLease) {
     setPlaybackAudioAllowed(false);
@@ -400,17 +405,33 @@ function handleCoordinatorState(next: PlaybackLocalState): void {
   void syncNativePlaybackLease(next);
 }
 
-async function syncNativePlaybackLease(next: PlaybackLocalState): Promise<void> {
-  const account = sessionInfoSync().mode === "account";
-  await setNativePlaybackLeaseRequired(account);
-  if (account && next.hasLease && next.state && next.deviceId && next.instanceId &&
-      next.state.activeDeviceId === next.deviceId && next.state.activeInstanceId === next.instanceId &&
-      next.state.leaseUntilMs !== null) {
-    const durationMs = Math.max(0, next.state.leaseUntilMs - next.state.serverMs - 1500);
-    await setNativePlaybackLease(next.state.userId, next.instanceId, next.state.ownerEpoch, durationMs);
-  } else {
-    await clearNativePlaybackLease();
-  }
+function syncNativePlaybackLease(next: PlaybackLocalState): Promise<void> {
+  const run = leaseSyncChain.then(async () => {
+    const account = sessionInfoSync().mode === "account" && !isPlaybackBackendUnavailable(next);
+    await setNativePlaybackLeaseRequired(account);
+    if (
+      account &&
+      next.hasLease &&
+      next.state &&
+      next.deviceId &&
+      next.instanceId &&
+      next.state.activeDeviceId === next.deviceId &&
+      next.state.activeInstanceId === next.instanceId
+    ) {
+      // service emits { hasLease: true } one tick before updated { state } during lease().
+      if (next.state.leaseUntilMs === null) return;
+      const durationMs = next.state.leaseUntilMs - next.state.serverMs - 1500;
+      if (durationMs > 0) {
+        await setNativePlaybackLease(next.state.userId, next.instanceId, next.state.ownerEpoch, durationMs);
+      } else {
+        await clearNativePlaybackLease();
+      }
+    } else {
+      await clearNativePlaybackLease();
+    }
+  });
+  leaseSyncChain = run.catch(() => undefined);
+  return run;
 }
 
 export function startPlaybackCoordinator(
@@ -425,9 +446,12 @@ export function startPlaybackCoordinator(
   void setNativePlaybackLeaseRequired(sessionInfoSync().mode === "account");
   setPlaybackResumeValidator(() => {
     const state = instance.getState();
-    return sessionInfoSync().mode !== "account" ||
+    return (
+      sessionInfoSync().mode !== "account" ||
+      isPlaybackBackendUnavailable(state) ||
       (state.phase === "connected" && state.hasLease && state.state?.activeDeviceId === state.deviceId &&
-        state.state.activeInstanceId === state.instanceId);
+        state.state.activeInstanceId === state.instanceId)
+    );
   });
   setPlaybackIntentHandler((intent) => {
     void send(intent).catch(showError);

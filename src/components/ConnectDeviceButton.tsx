@@ -57,13 +57,14 @@ export function ConnectDeviceButton({
       }
       style={[
         styles.button,
-        variant === "nowPlaying" && {
-          backgroundColor: isRemote ? "rgba(30, 215, 96, 0.16)" : "rgba(255,255,255,0.1)",
-          borderColor: isRemote ? "rgba(30, 215, 96, 0.38)" : "rgba(255,255,255,0.16)",
-          borderWidth: 1,
-          borderRadius: 999,
-          paddingHorizontal: 10,
-        },
+        variant === "nowPlaying" &&
+          isRemote && {
+            backgroundColor: "rgba(30, 215, 96, 0.16)",
+            borderColor: "rgba(30, 215, 96, 0.38)",
+            borderWidth: 1,
+            borderRadius: 999,
+            paddingHorizontal: 10,
+          },
       ]}
     >
       <View style={styles.iconWrap}>

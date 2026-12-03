@@ -1,10 +1,20 @@
 /**
- * Play Queue & Recently Played Sheet/Panel — ported from SOURCE QueuePanel in RightRail.tsx.
- * Features Smart Shuffle, +AI Recs, AutoPlay toggle, reorder up/down controls, remove/clear,
- * and Recently Played tab.
+ * Play Queue & Recently Played Sheet/Panel — lightweight virtualized FlatList implementation.
+ * Features rounded pop-up QueueSheetModal with swipe-down handle, Smart Shuffle, +AI Recs,
+ * AutoPlay toggle, reorder up/down controls, remove/clear, and Recently Played tab.
  */
-import React, { useMemo, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Animated,
+  FlatList,
+  type GestureResponderHandlers,
+  Modal,
+  PanResponder,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ArrowDown, ArrowUp, Heart, Sparkles, Trash2, X } from "lucide-react-native";
 import { confirmClearHistory, historyMenuItems, trackMenuItems } from "../services/actions";
@@ -20,7 +30,7 @@ import type { Track } from "../types";
 import { fmtTime, shortTitle } from "../utils/format";
 import { Artwork, Btn, EqBars, Switch } from "./primitives";
 
-function QueueTrackRow({
+const QueueTrackRow = memo(function QueueTrackRow({
   track,
   isCurrent,
   isPlaying,
@@ -50,12 +60,22 @@ function QueueTrackRow({
       onLongPress={onMenu}
       style={({ pressed }) => [
         styles.row,
-        { backgroundColor: isCurrent ? theme.selectedTint : pressed ? theme.glassBg : "transparent" },
+        {
+          backgroundColor: isCurrent
+            ? theme.selectedTint
+            : pressed
+            ? theme.panel
+            : "transparent",
+          borderColor: isCurrent ? theme.hairlineColor : "transparent",
+        },
       ]}
     >
-      <Artwork src={track.thumb} size={44} radius={8} iconSize={16} />
+      <Artwork src={track.thumb} size={44} radius={10} iconSize={16} />
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={{ fontSize: 14, fontWeight: "700", color: isCurrent ? theme.accent : theme.inkHi }} numberOfLines={1}>
+        <Text
+          style={{ fontSize: 14, fontWeight: "700", color: isCurrent ? theme.accent : theme.inkHi }}
+          numberOfLines={1}
+        >
           {shortTitle(track.title)}
         </Text>
         <Text style={{ fontSize: 12, color: theme.inkDim, marginTop: 1 }} numberOfLines={1}>
@@ -92,9 +112,26 @@ function QueueTrackRow({
       )}
     </Pressable>
   );
-}
+});
 
-export function QueuePanel({ onClose }: { onClose?: () => void }) {
+type QueueListItem =
+  | { key: string; kind: "now-playing"; track: Track }
+  | { key: string; kind: "controls" }
+  | { key: string; kind: "empty-queue" }
+  | { key: string; kind: "own"; track: Track; qIdx: number; canUp: boolean; canDown: boolean }
+  | { key: string; kind: "autoplay-header"; label: string }
+  | { key: string; kind: "suggestion"; track: Track; qIdx: number }
+  | { key: string; kind: "recent-clear" }
+  | { key: string; kind: "recent-empty" }
+  | { key: string; kind: "recent"; track: Track };
+
+export function QueuePanel({
+  onClose,
+  headerPanHandlers,
+}: {
+  onClose?: () => void;
+  headerPanHandlers?: GestureResponderHandlers;
+}) {
   const theme = useTheme();
   const [tab, setTab] = useState<"queue" | "recent">("queue");
   const queue = usePlayer((s) => s.queue);
@@ -119,84 +156,108 @@ export function QueuePanel({ onClose }: { onClose?: () => void }) {
 
   const current = queue[index] ?? null;
   const suggestionsAt = queue.length - tail;
-  const own = queue.slice(index + 1, suggestionsAt);
-  const suggestions = queue.slice(suggestionsAt);
+  const own = useMemo(() => queue.slice(index + 1, suggestionsAt), [queue, index, suggestionsAt]);
+  const suggestions = useMemo(() => queue.slice(suggestionsAt), [queue, suggestionsAt]);
+  const upcomingCount = Math.max(0, queue.length - index - 1);
 
-  return (
-    <View style={{ flex: 1 }}>
-      <View style={[styles.headerBar, { borderBottomColor: theme.hairlineColor }]}>
-        <View style={styles.tabRow}>
-          {(["queue", "recent"] as const).map((k) => {
-            const active = tab === k;
-            return (
-              <Pressable
-                key={k}
-                onPress={() => setTab(k)}
-                style={[styles.tabPill, { backgroundColor: active ? theme.elevated : "transparent" }]}
-              >
-                <Text style={{ fontSize: 13.5, fontWeight: "700", color: active ? theme.inkHi : theme.inkFaint }}>
-                  {k === "queue" ? "Queue" : "Recently played"}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        {onClose && (
-          <Pressable onPress={onClose} hitSlop={8} style={styles.closeBtn} accessibilityLabel="Close queue">
-            <X size={20} color={theme.inkDim} />
-          </Pressable>
-        )}
-      </View>
+  const listData = useMemo<QueueListItem[]>(() => {
+    if (tab === "queue") {
+      const items: QueueListItem[] = [];
+      if (current) items.push({ key: `np-${current.id}`, kind: "now-playing", track: current });
+      items.push({ key: "controls", kind: "controls" });
+      if (own.length === 0 && suggestions.length === 0) {
+        items.push({ key: "empty-queue", kind: "empty-queue" });
+      }
+      own.forEach((t, i) => {
+        const qIdx = index + 1 + i;
+        items.push({
+          key: `own-${t.id}-${qIdx}`,
+          kind: "own",
+          track: t,
+          qIdx,
+          canUp: i > 0,
+          canDown: i < own.length - 1,
+        });
+      });
+      if (suggestions.length > 0) {
+        const label = loading
+          ? "FINDING MORE…"
+          : seedTitle
+          ? `AUTOPLAY · BASED ON ${shortTitle(seedTitle).toUpperCase()}`
+          : "AUTOPLAY";
+        items.push({ key: "ap-header", kind: "autoplay-header", label });
+        suggestions.forEach((t, i) => {
+          const qIdx = suggestionsAt + i;
+          items.push({ key: `ap-${t.id}-${qIdx}`, kind: "suggestion", track: t, qIdx });
+        });
+      }
+      return items;
+    }
 
-      {tab === "queue" ? (
-        <ScrollView contentContainerStyle={styles.scrollContent}>
-          {current && (
-            <View style={{ marginBottom: 14 }}>
+    if (history.length === 0) {
+      return [{ key: "recent-empty", kind: "recent-empty" }];
+    }
+    const items: QueueListItem[] = [{ key: "recent-clear", kind: "recent-clear" }];
+    history.slice(0, 50).forEach((t, i) => {
+      items.push({ key: `rec-${t.id}-${i}`, kind: "recent", track: t });
+    });
+    return items;
+  }, [tab, current, own, suggestions, index, suggestionsAt, loading, seedTitle, history]);
+
+  const renderItem = useCallback(
+    ({ item }: { item: QueueListItem }) => {
+      switch (item.kind) {
+        case "now-playing":
+          return (
+            <View style={[styles.sectionCard, { backgroundColor: theme.panel, borderColor: theme.hairlineColor }]}>
               <Text style={[styles.microLabel, { color: theme.inkFaint }]}>NOW PLAYING</Text>
               <QueueTrackRow
-                track={current}
+                track={item.track}
                 isCurrent
                 isPlaying={playing}
-                liked={likedIds.has(current.id)}
+                liked={likedIds.has(item.track.id)}
                 onPlay={() => usePlayer.getState().toggle()}
-                onToggleLike={() => toggleLike(current)}
-                onMenu={() => useUI.getState().openContextMenu(0, 0, trackMenuItems(current))}
+                onToggleLike={() => toggleLike(item.track)}
+                onMenu={() => useUI.getState().openContextMenu(0, 0, trackMenuItems(item.track))}
               />
             </View>
-          )}
-
-          <View style={styles.actionHeader}>
-            <Text style={[styles.microLabel, { color: theme.inkFaint }]}>NEXT IN QUEUE</Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              {own.length > 1 && (
-                <Pressable onPress={() => void applySmartShuffle()} style={[styles.miniBtn, { backgroundColor: theme.elevated }]}>
-                  <Sparkles size={13} color={theme.accent} />
-                  <Text style={{ fontSize: 12, fontWeight: "700", color: theme.inkHi }}>Smart Shuffle</Text>
-                </Pressable>
-              )}
-              {current && (
-                <Pressable onPress={() => void addAISuggestionsToQueue(5)} style={[styles.miniBtn, { backgroundColor: theme.elevated }]}>
-                  <Sparkles size={13} color={theme.accent} />
-                  <Text style={{ fontSize: 12, fontWeight: "700", color: theme.inkHi }}>+AI Recs</Text>
-                </Pressable>
-              )}
-              {own.length > 0 && (
-                <Pressable onPress={clearUpcoming} style={[styles.miniBtn, { backgroundColor: theme.elevated }]}>
-                  <Text style={{ fontSize: 12, fontWeight: "700", color: theme.inkDim }}>Clear</Text>
-                </Pressable>
+          );
+        case "controls":
+          return (
+            <View style={{ marginBottom: 8 }}>
+              <View style={styles.actionHeader}>
+                <Text style={[styles.microLabel, { color: theme.inkFaint }]}>NEXT IN QUEUE</Text>
+                <View style={styles.actionBtnRow}>
+                  {own.length > 1 && (
+                    <Pressable onPress={() => void applySmartShuffle()} style={[styles.miniBtn, { backgroundColor: theme.panel }]}>
+                      <Sparkles size={13} color={theme.accent} />
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: theme.inkHi }}>Smart Shuffle</Text>
+                    </Pressable>
+                  )}
+                  {current && (
+                    <Pressable onPress={() => void addAISuggestionsToQueue(5)} style={[styles.miniBtn, { backgroundColor: theme.panel }]}>
+                      <Sparkles size={13} color={theme.accent} />
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: theme.inkHi }}>+AI Recs</Text>
+                    </Pressable>
+                  )}
+                  {own.length > 0 && (
+                    <Pressable onPress={clearUpcoming} style={[styles.miniBtn, { backgroundColor: theme.panel }]}>
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: theme.inkDim }}>Clear</Text>
+                    </Pressable>
+                  )}
+                </View>
+              </View>
+              {!inRoom && (
+                <View style={[styles.autoRow, { backgroundColor: theme.panel, borderColor: theme.hairlineColor }]}>
+                  <Text style={{ fontSize: 13.5, fontWeight: "600", color: theme.inkHi }}>AutoPlay similar songs</Text>
+                  <Switch checked={autoplay} onChange={setAutoplay} label="AutoPlay" />
+                </View>
               )}
             </View>
-          </View>
-
-          {!inRoom && (
-            <View style={[styles.autoRow, { borderColor: theme.hairlineColor }]}>
-              <Text style={{ fontSize: 13.5, fontWeight: "600", color: theme.inkHi }}>AutoPlay similar songs</Text>
-              <Switch checked={autoplay} onChange={setAutoplay} label="AutoPlay" />
-            </View>
-          )}
-
-          {own.length === 0 && suggestions.length === 0 && (
-            <View style={{ paddingVertical: 28, alignItems: "center", gap: 12 }}>
+          );
+        case "empty-queue":
+          return (
+            <View style={styles.emptyWrap}>
               <Text style={{ fontSize: 13.5, color: theme.inkFaint }}>Your queue is empty.</Text>
               {current && (
                 <Btn variant="glass" size="sm" icon={Sparkles} onPress={() => void addAISuggestionsToQueue(5)}>
@@ -204,72 +265,135 @@ export function QueuePanel({ onClose }: { onClose?: () => void }) {
                 </Btn>
               )}
             </View>
-          )}
-
-          {own.map((t, i) => {
-            const qIdx = index + 1 + i;
-            return (
-              <QueueTrackRow
-                key={`${t.id}-${qIdx}`}
-                track={t}
-                onPlay={() => jumpTo(qIdx)}
-                onMoveUp={i > 0 ? () => moveUpcoming(qIdx, qIdx - 1) : undefined}
-                onMoveDown={i < own.length - 1 ? () => moveUpcoming(qIdx, qIdx + 1) : undefined}
-                onRemove={() => removeAt(qIdx)}
-                onMenu={() => useUI.getState().openContextMenu(0, 0, trackMenuItems(t))}
-              />
-            );
-          })}
-
-          {suggestions.length > 0 && (
+          );
+        case "own":
+          return (
+            <QueueTrackRow
+              track={item.track}
+              onPlay={() => jumpTo(item.qIdx)}
+              onMoveUp={item.canUp ? () => moveUpcoming(item.qIdx, item.qIdx - 1) : undefined}
+              onMoveDown={item.canDown ? () => moveUpcoming(item.qIdx, item.qIdx + 1) : undefined}
+              onRemove={() => removeAt(item.qIdx)}
+              onMenu={() => useUI.getState().openContextMenu(0, 0, trackMenuItems(item.track))}
+            />
+          );
+        case "autoplay-header":
+          return (
             <View style={{ marginTop: 14 }}>
-              <Text style={[styles.microLabel, { color: theme.inkFaint }]}>
-                {loading ? "FINDING MORE…" : seedTitle ? `AUTOPLAY · BASED ON ${shortTitle(seedTitle).toUpperCase()}` : "AUTOPLAY"}
-              </Text>
-              {suggestions.map((t, i) => {
-                const qIdx = suggestionsAt + i;
-                return (
-                  <QueueTrackRow
-                    key={`ap-${t.id}-${qIdx}`}
-                    track={t}
-                    liked={likedIds.has(t.id)}
-                    onPlay={() => jumpTo(qIdx)}
-                    onToggleLike={() => toggleLike(t)}
-                    onRemove={() => removeAt(qIdx)}
-                    onMenu={() => useUI.getState().openContextMenu(0, 0, trackMenuItems(t))}
-                  />
-                );
-              })}
+              <Text style={[styles.microLabel, { color: theme.inkFaint }]}>{item.label}</Text>
             </View>
-          )}
-        </ScrollView>
-      ) : (
-        <ScrollView contentContainerStyle={styles.scrollContent}>
-          {history.length === 0 ? (
+          );
+        case "suggestion":
+          return (
+            <QueueTrackRow
+              track={item.track}
+              liked={likedIds.has(item.track.id)}
+              onPlay={() => jumpTo(item.qIdx)}
+              onToggleLike={() => toggleLike(item.track)}
+              onRemove={() => removeAt(item.qIdx)}
+              onMenu={() => useUI.getState().openContextMenu(0, 0, trackMenuItems(item.track))}
+            />
+          );
+        case "recent-clear":
+          return (
+            <View style={{ alignItems: "flex-end", marginBottom: 8 }}>
+              <Pressable onPress={confirmClearHistory} hitSlop={8} style={styles.clearBtn}>
+                <Trash2 size={14} color={theme.inkDim} />
+                <Text style={{ fontSize: 12.5, fontWeight: "600", color: theme.inkDim }}>Clear history</Text>
+              </Pressable>
+            </View>
+          );
+        case "recent-empty":
+          return (
             <Text style={{ paddingVertical: 28, textAlign: "center", fontSize: 13.5, color: theme.inkFaint }}>
               Nothing here yet — tracks you play land in Recently played.
             </Text>
-          ) : (
-            <>
-              <View style={{ alignItems: "flex-end", marginBottom: 8 }}>
-                <Pressable onPress={confirmClearHistory} hitSlop={8} style={styles.clearBtn}>
-                  <Trash2 size={14} color={theme.inkDim} />
-                  <Text style={{ fontSize: 12.5, fontWeight: "600", color: theme.inkDim }}>Clear history</Text>
-                </Pressable>
-              </View>
-              {history.slice(0, 50).map((t, i) => (
-                <QueueTrackRow
-                  key={`${t.id}-${i}`}
-                  track={t}
-                  onPlay={() => playTrack(t)}
-                  onRemove={() => useLibrary.getState().removeFromHistory(t.id)}
-                  onMenu={() => useUI.getState().openContextMenu(0, 0, historyMenuItems(t))}
-                />
-              ))}
-            </>
-          )}
-        </ScrollView>
+          );
+        case "recent":
+          return (
+            <QueueTrackRow
+              track={item.track}
+              onPlay={() => playTrack(item.track)}
+              onRemove={() => useLibrary.getState().removeFromHistory(item.track.id)}
+              onMenu={() => useUI.getState().openContextMenu(0, 0, historyMenuItems(item.track))}
+            />
+          );
+      }
+    },
+    [
+      theme,
+      playing,
+      likedIds,
+      toggleLike,
+      own.length,
+      current,
+      clearUpcoming,
+      inRoom,
+      autoplay,
+      setAutoplay,
+      jumpTo,
+      moveUpcoming,
+      removeAt,
+      playTrack,
+    ]
+  );
+
+  const headerBar = (
+    <View style={[styles.headerBar, { borderBottomColor: theme.hairlineColor }]} {...(headerPanHandlers ?? {})}>
+      <View style={styles.tabRow}>
+        {(["queue", "recent"] as const).map((k) => {
+          const active = tab === k;
+          return (
+            <Pressable
+              key={k}
+              onPress={() => setTab(k)}
+              style={[
+                styles.tabPill,
+                {
+                  backgroundColor: active ? theme.primary : theme.panel,
+                  borderColor: active ? theme.primary : theme.hairlineColor,
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 13, fontWeight: "700", color: active ? theme.onPrimary : theme.inkDim }}>
+                {k === "queue"
+                  ? upcomingCount > 0
+                    ? `Queue · ${upcomingCount}`
+                    : "Queue"
+                  : "Recently played"}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {onClose && (
+        <Pressable
+          onPress={onClose}
+          hitSlop={8}
+          style={[styles.closeBtn, { backgroundColor: theme.panel, borderColor: theme.hairlineColor }]}
+          accessibilityLabel="Close queue"
+        >
+          <X size={16} color={theme.inkHi} />
+        </Pressable>
       )}
+    </View>
+  );
+
+  return (
+    <View style={{ flex: 1 }}>
+      {headerBar}
+
+      <FlatList
+        data={listData}
+        keyExtractor={(item) => item.key}
+        renderItem={renderItem}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        windowSize={5}
+        removeClippedSubviews
+      />
     </View>
   );
 }
@@ -277,25 +401,81 @@ export function QueuePanel({ onClose }: { onClose?: () => void }) {
 export function QueueSheetModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const dragY = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (visible) dragY.setValue(0);
+  }, [visible, dragY]);
+
+  const dismissSheet = useCallback(() => {
+    Animated.timing(dragY, {
+      toValue: 520,
+      duration: 160,
+      useNativeDriver: true,
+    }).start(() => {
+      dragY.setValue(0);
+      onClose();
+    });
+  }, [dragY, onClose]);
+
+  const dismissSheetRef = useRef(dismissSheet);
+  dismissSheetRef.current = dismissSheet;
+
+  const sheetPan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponderCapture: () => false,
+      onMoveShouldSetPanResponder: (_, gs) => gs.dy > 10 && Math.abs(gs.dy) > Math.abs(gs.dx) * 1.3,
+      onMoveShouldSetPanResponderCapture: (_, gs) => gs.dy > 14 && Math.abs(gs.dy) > Math.abs(gs.dx) * 1.5,
+      onPanResponderMove: (_, gs) => {
+        if (gs.dy > 0) dragY.setValue(gs.dy);
+      },
+      onPanResponderRelease: (_, gs) => {
+        if (gs.dy > 100 || gs.vy > 0.65) {
+          dismissSheetRef.current();
+        } else {
+          Animated.spring(dragY, {
+            toValue: 0,
+            damping: 20,
+            stiffness: 260,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(dragY, {
+          toValue: 0,
+          damping: 20,
+          stiffness: 260,
+          useNativeDriver: true,
+        }).start();
+      },
+    })
+  ).current;
+
   if (!visible) return null;
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
+    <Modal visible transparent animationType="slide" onRequestClose={dismissSheet}>
+      <View style={styles.backdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={dismissSheet} accessibilityLabel="Dismiss queue" />
+        <Animated.View
           style={[
             styles.sheet,
             {
-              backgroundColor: theme.panel,
-              borderColor: theme.hairlineColor,
+              backgroundColor: theme.surface,
+              borderColor: theme.hairlineStrongColor,
               paddingBottom: Math.max(12, insets.bottom),
+              transform: [{ translateY: dragY }],
             },
           ]}
-          onPress={(e) => e.stopPropagation()}
         >
-          <QueuePanel onClose={onClose} />
-        </Pressable>
-      </Pressable>
+          <View style={styles.handleWrap} {...sheetPan.panHandlers}>
+            <View style={[styles.handle, { backgroundColor: theme.inkGhost }]} />
+          </View>
+          <QueuePanel onClose={dismissSheet} headerPanHandlers={sheetPan.panHandlers} />
+        </Animated.View>
+      </View>
     </Modal>
   );
 }
@@ -303,19 +483,29 @@ export function QueueSheetModal({ visible, onClose }: { visible: boolean; onClos
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.6)",
+    backgroundColor: "rgba(0,0,0,0.58)",
     justifyContent: "flex-end",
   },
   sheet: {
     height: "82%",
-    borderTopLeftRadius: RADII.xl,
-    borderTopRightRadius: RADII.xl,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     borderTopWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
   },
+  handleWrap: {
+    alignItems: "center",
+    paddingTop: 10,
+    paddingBottom: 4,
+  },
+  handle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+  },
   headerBar: {
-    height: 54,
-    paddingHorizontal: 14,
+    height: 56,
+    paddingHorizontal: 16,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -323,28 +513,37 @@ const styles = StyleSheet.create({
   },
   tabRow: {
     flexDirection: "row",
-    gap: 6,
+    gap: 8,
   },
   tabPill: {
     minHeight: 34,
     paddingHorizontal: 14,
     borderRadius: RADII.pill,
+    borderWidth: StyleSheet.hairlineWidth,
     justifyContent: "center",
   },
   closeBtn: {
-    minWidth: TOUCH_TARGET_MIN,
-    minHeight: TOUCH_TARGET_MIN,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
   },
   scrollContent: {
-    padding: 14,
+    padding: 16,
     paddingBottom: 36,
+  },
+  sectionCard: {
+    borderRadius: RADII.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 10,
+    marginBottom: 14,
   },
   microLabel: {
     fontSize: 11,
     fontWeight: "700",
-    letterSpacing: 1.1,
+    letterSpacing: 1.0,
     marginBottom: 6,
     paddingHorizontal: 4,
   },
@@ -352,9 +551,15 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     gap: 8,
   },
+  actionBtnRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexWrap: "wrap",
+  },
   miniBtn: {
     minHeight: 34,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     borderRadius: RADII.pill,
     flexDirection: "row",
     alignItems: "center",
@@ -364,22 +569,29 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingVertical: 8,
-    paddingHorizontal: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: RADII.lg,
+    borderWidth: StyleSheet.hairlineWidth,
     marginBottom: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  emptyWrap: {
+    paddingVertical: 28,
+    alignItems: "center",
+    gap: 12,
   },
   row: {
-    minHeight: 56,
+    minHeight: 58,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    paddingHorizontal: 6,
-    borderRadius: 10,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   iconBtn: {
     minWidth: 36,
-    minHeight: 44,
+    minHeight: TOUCH_TARGET_MIN,
     alignItems: "center",
     justifyContent: "center",
   },

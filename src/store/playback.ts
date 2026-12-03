@@ -78,8 +78,18 @@ export function onlinePlaybackDeviceCount(local: PlaybackLocalState): number {
   return local.devices.filter((d) => isFreshPlaybackDevice(d, now)).length;
 }
 
+export function isPlaybackBackendUnavailable(local: PlaybackLocalState): boolean {
+  if (local.phase !== "error" || !local.error) return false;
+  return (
+    local.error === "PLAYBACK_SETUP_REQUIRED" ||
+    local.error === "PLAYBACK_INVALID_RESPONSE" ||
+    local.error.startsWith("PLAYBACK_RPC_FAILED")
+  );
+}
+
 export function isPlaybackDisconnected(local: PlaybackLocalState, accountMode: boolean): boolean {
   if (!accountMode) return false;
+  if (isPlaybackBackendUnavailable(local)) return false;
   return local.phase === "reconnecting" || local.phase === "error";
 }
 

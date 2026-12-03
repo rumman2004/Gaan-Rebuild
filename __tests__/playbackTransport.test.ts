@@ -102,4 +102,18 @@ describe("mobile Supabase playback adapter, offline HTTP and channel", () => {
     expect(h.client.realtime.setAuth).toHaveBeenCalledWith("offline-refreshed-token");
     await h.transport.close();
   });
+
+  test("normalizes SQL NULL active flag in devices list to false when no device is active", async () => {
+    const h = harness();
+    const res = response(state({ activeDeviceId: null, activeInstanceId: null }));
+    (res.devices[0] as unknown as Record<string, unknown>).active = null;
+    h.respond(res);
+    const parsed = (await h.transport.request(
+      "register",
+      { name: "Pixel", type: "mobile", platform: "android", appVersion: "1.1.2" },
+      COMMAND
+    )) as { devices: { active: boolean }[] };
+    expect(parsed.devices[0].active).toBe(false);
+    await h.transport.close();
+  });
 });

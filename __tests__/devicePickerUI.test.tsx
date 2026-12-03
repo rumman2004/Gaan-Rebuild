@@ -254,4 +254,25 @@ describe("Phase 4 & 5 remote indicator, ConnectDeviceButton, DevicePickerModal, 
     expect(screen.getByText("Audio output")).toBeTruthy();
     expect(screen.getByLabelText("Sign in to sync devices")).toBeTruthy();
   });
+
+  test("Playback sync schema/setup errors (PLAYBACK_INVALID_RESPONSE) do not lock local Play or NowPlaying controls", async () => {
+    await act(async () => {
+      useSession.setState({ mode: "account", userId: USER });
+      usePlayback.setState({
+        phase: "error",
+        error: "PLAYBACK_INVALID_RESPONSE",
+        devices: [],
+        state: null,
+        hasLease: false,
+      });
+      useUI.setState({ nowPlayingOpen: true });
+    });
+
+    await render(<NowPlayingModal />);
+    const playBtn = screen.getByLabelText(/^(Pause|Play)$/);
+    expect(playBtn.props.accessibilityState?.disabled).toBe(false);
+    expect(screen.getByLabelText("Show lyrics")).toBeTruthy();
+    expect(screen.getByLabelText("Open queue")).toBeTruthy();
+    expect(screen.queryByLabelText("Adjust volume")).toBeNull();
+  });
 });
