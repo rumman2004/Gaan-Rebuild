@@ -14,14 +14,35 @@ import { SectionHeader } from "../layout/SectionHeader";
 import { homeTrackMenu, MixCard, RadioCard, SideCard } from "../recCards";
 import { HorizontalShelf } from "./HorizontalShelf";
 
+function primaryArtistKey(raw?: string): string {
+  if (!raw) return "";
+  return raw
+    .split(/,|&|\bfeat\.?\b|\bft\.?\b|\bx\b/i)[0]
+    .trim()
+    .toLowerCase();
+}
+
 export function BecauseYouListenedToSection({ maxArtists = 3 }: { maxArtists?: number }) {
   const { sections } = useHomeFeed();
   const navigate = useUI((s) => s.navigate);
 
-  const artistSections = useMemo(
-    () => sections.filter((s) => s.kind === "more-like" && s.items.length > 0).slice(0, maxArtists),
-    [sections, maxArtists]
-  );
+  const artistSections = useMemo(() => {
+    const out: typeof sections = [];
+    const seenKeys = new Set<string>();
+    const seenArtistIds = new Set<string>();
+    for (const sec of sections) {
+      if (sec.kind !== "more-like" || sec.items.length === 0) continue;
+      const artistId = sec.eyebrow?.artistId?.trim();
+      if (artistId && seenArtistIds.has(artistId)) continue;
+      const key = primaryArtistKey(sec.eyebrow?.name ?? sec.title);
+      if (key && seenKeys.has(key)) continue;
+      if (artistId) seenArtistIds.add(artistId);
+      if (key) seenKeys.add(key);
+      out.push(sec);
+      if (out.length >= maxArtists) break;
+    }
+    return out;
+  }, [sections, maxArtists]);
 
   if (artistSections.length === 0) return null;
 

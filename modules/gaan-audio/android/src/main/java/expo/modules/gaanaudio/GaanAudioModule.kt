@@ -92,10 +92,10 @@ class GaanAudioModule : Module() {
           val payload = if (seekTime != null) mapOf("action" to action, "seekTime" to seekTime) else mapOf("action" to action)
           sendEvent("onRemoteAction", payload)
         }
-        GaanMediaBus.onPlaybackLeaseExpired = { epoch ->
-          mainHandler.post {
-            if (playbackLeaseRequired && playbackLeaseEpoch == epoch) expirePlaybackLease()
-          }
+      }
+      GaanMediaBus.onPlaybackLeaseExpired = { epoch ->
+        mainHandler.post {
+          if (playbackLeaseRequired && playbackLeaseEpoch == epoch) expirePlaybackLease()
         }
       }
       initDecks()
@@ -105,6 +105,7 @@ class GaanAudioModule : Module() {
     OnDestroy {
       mainHandler.removeCallbacksAndMessages(null)
       unregisterDeviceWatch()
+      GaanMediaBus.onRemoteAction = null
       GaanMediaBus.onPlaybackLeaseExpired = null
       clearPlaybackLeaseState(stopAudio = true, emitExpiry = false)
       releaseDecks()
@@ -474,12 +475,32 @@ class GaanAudioModule : Module() {
     GaanMediaBus.playbackLeaseDeadlineElapsed = 0L
     GaanMediaBus.service?.clearPlaybackLeaseExpiry()
     if (stopAudio) {
-      playerA?.stop(); playerA?.clearMediaItems()
-      playerB?.stop(); playerB?.clearMediaItems()
-      GaanMediaBus.playing = false
-      GaanMediaBus.service?.refreshNotification()
+      val stopPlayers = Runnable {
+        try {
+          playerA?.stop()
+          playerA?.clearMediaItems()
+        } catch (_: Throwable) {}
+        try {
+          playerB?.stop()
+          playerB?.clearMediaItems()
+        } catch (_: Throwable) {}
+        GaanMediaBus.playing = false
+        try {
+          GaanMediaBus.service?.refreshNotification()
+        } catch (_: Throwable) {}
+      }
+      // ExoPlayer must only be touched on the Android main thread (e.g. OnDestroy during Metro reload runs on a worker thread).
+      if (Looper.myLooper() == Looper.getMainLooper()) {
+        stopPlayers.run()
+      } else {
+        mainHandler.post(stopPlayers)
+      }
     }
-    if (emitExpiry) sendEvent("onLeaseExpired", mapOf("ownerEpoch" to playbackLeaseEpoch))
+    if (emitExpiry) {
+      try {
+        sendEvent("onLeaseExpired", mapOf("ownerEpoch" to playbackLeaseEpoch))
+      } catch (_: Throwable) {}
+    }
   }
 
   private fun expirePlaybackLease() {
@@ -510,8 +531,10 @@ class GaanAudioModule : Module() {
       dynamics = null
       try { fallbackEq?.release() } catch (_: Throwable) {}
       fallbackEq = null
-      playerA?.release(); playerA = null
-      playerB?.release(); playerB = null
+      try { playerA?.release() } catch (_: Throwable) {}
+      playerA = null
+      try { playerB?.release() } catch (_: Throwable) {}
+      playerB = null
     }
   }
 

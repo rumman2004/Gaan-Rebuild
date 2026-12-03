@@ -22,6 +22,15 @@ type RecShelfEntry =
   | (SectionItem & { note?: string; badge?: string })
   | { style: "yt-playlist"; id: string; playlist: NonNullable<import("../../types").HomeItem["playlist"]> };
 
+function canonicalThumbKey(url?: string | null): string {
+  if (!url) return "";
+  return url
+    .replace(/=w\d+-h\d+[^&?]*/gi, "")
+    .replace(/=s\d+[^&?]*/gi, "")
+    .split("?")[0]
+    .trim();
+}
+
 export function RecommendedForYouSection() {
   const theme = useTheme();
   const { sections, profile } = useHomeFeed();
@@ -36,11 +45,24 @@ export function RecommendedForYouSection() {
   const items = useMemo<RecShelfEntry[]>(() => {
     const out: RecShelfEntry[] = [];
     const seenIds = new Set<string>();
+    const seenThumbs = new Set<string>();
+    const seenTitleArtist = new Set<string>();
+
+    const trackAlreadySeen = (track: { id: string; title?: string; artist?: string; thumb?: string | null }) => {
+      if (seenIds.has(track.id)) return true;
+      const taKey = `${(track.title ?? "").trim().toLowerCase()}::${(track.artist ?? "").trim().toLowerCase()}`;
+      if (taKey !== "::" && seenTitleArtist.has(taKey)) return true;
+      const thumbKey = canonicalThumbKey(track.thumb);
+      if (thumbKey && seenThumbs.has(thumbKey)) return true;
+      seenIds.add(track.id);
+      if (taKey !== "::") seenTitleArtist.add(taKey);
+      if (thumbKey) seenThumbs.add(thumbKey);
+      return false;
+    };
 
     if (aiHomeEnabled && aiHome.picks.length > 0) {
       for (const p of aiHome.picks) {
-        if (!p.track?.id || seenIds.has(p.track.id)) continue;
-        seenIds.add(p.track.id);
+        if (!p.track?.id || trackAlreadySeen(p.track)) continue;
         out.push({
           style: "track",
           track: p.track,
@@ -56,10 +78,7 @@ export function RecommendedForYouSection() {
       ...(dustSec?.items ?? []),
     ];
     for (const it of base) {
-      if (it.style === "track") {
-        if (seenIds.has(it.track.id)) continue;
-        seenIds.add(it.track.id);
-      }
+      if (it.style === "track" && trackAlreadySeen(it.track)) continue;
       out.push(it);
       if (out.length >= 20) break;
     }

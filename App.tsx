@@ -199,22 +199,50 @@ function OnboardingGate({ children }: { children: React.ReactNode }) {
 function Inner() {
   const [booted, setBooted] = useState(false);
   const [introDone, setIntroDone] = useState(false);
+  const splashHiddenRef = useRef(false);
   const session = useSession();
+  const theme = useTheme();
 
   const handleReady = useCallback(() => setBooted(true), []);
   useBootstrap(handleReady);
   useDeepLinks();
   useHardwareKeyboard();
 
+  const hideSplash = useCallback(() => {
+    if (splashHiddenRef.current) return;
+    splashHiddenRef.current = true;
+    try {
+      // Call synchronous native hide when available so Android PreDraw unblocks immediately.
+      (SplashScreen as { hide?: () => void }).hide?.();
+    } catch {
+      /* noop */
+    }
+    SplashScreen.hideAsync().catch(() => {/* noop */});
+  }, []);
+
   /* Hide native splash once we have session data AND audio engine is ready */
   useEffect(() => {
     if (booted && session.loaded) {
-      SplashScreen.hideAsync().catch(() => {/* noop */});
+      hideSplash();
     }
-  }, [booted, session.loaded]);
+  }, [booted, session.loaded, hideSplash]);
+
+  /* Fail-safe: never leave Android/iOS native splash blocking UI if an optional boot step stalls */
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      hideSplash();
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [hideSplash]);
+
+  const handleRootLayout = useCallback(() => {
+    if (booted && session.loaded) {
+      hideSplash();
+    }
+  }, [booted, session.loaded, hideSplash]);
 
   return (
-    <View style={styles.fill}>
+    <View style={[styles.fill, { backgroundColor: theme.base }]} onLayout={handleRootLayout}>
       <ThemedStatusBar />
 
       {/* Hidden utility layers */}
