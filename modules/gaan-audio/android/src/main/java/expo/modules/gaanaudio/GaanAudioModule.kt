@@ -431,6 +431,14 @@ class GaanAudioModule : Module() {
           sendEvent("onEnded", mapOf("deck" to deck))
         } else if (playbackState == Player.STATE_READY) {
           emitDeckProgress(deck, player)
+          if (player.isPlaying) startProgressLoop()
+        }
+      }
+
+      override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (isPlaying) {
+          emitDeckProgress(deck, player)
+          startProgressLoop()
         }
       }
 

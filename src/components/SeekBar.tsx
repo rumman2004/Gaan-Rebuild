@@ -61,45 +61,39 @@ export function SeekBar({
   const bufPct = Math.min(1, Math.max(buffered, pct));
 
   const progressAnim = useRef(new Animated.Value(pct)).current;
-  const glideRef = useRef<{ baseRatio: number; startedAt: number; rate: number } | null>(null);
+  const prevPosRef = useRef(shown);
   const lastSeekNonceRef = useRef(seekNonce);
 
   useEffect(() => {
     const seekChanged = lastSeekNonceRef.current !== seekNonce;
     lastSeekNonceRef.current = seekNonce;
+    const prevPos = prevPosRef.current;
+    prevPosRef.current = shown;
 
-    if (dragValue !== null || !known || !isPlaying || buffering || controlsDisabled) {
+    if (dragValue !== null || !known || !isPlaying || buffering || controlsDisabled || seekChanged) {
       progressAnim.stopAnimation();
-      glideRef.current = null;
       progressAnim.setValue(pct);
       return;
     }
 
-    const now = Date.now();
-    const g = glideRef.current;
-    const expectedRatio = g
-      ? Math.min(1, g.baseRatio + (((now - g.startedAt) / 1000) * g.rate) / max)
-      : -1;
-    const driftSec = g ? Math.abs(expectedRatio - pct) * max : Infinity;
-    const rateChanged = g ? Math.abs(g.rate - activeRate) > 0.01 : true;
-
-    if (!seekChanged && g && !rateChanged && driftSec <= 0.45) {
+    // Only glide between ticks when playback position is genuinely advancing.
+    const delta = shown - prevPos;
+    if (delta <= 0 || delta > 2.0) {
+      progressAnim.stopAnimation();
+      progressAnim.setValue(pct);
       return;
     }
 
-    progressAnim.stopAnimation();
-    progressAnim.setValue(pct);
-    const remainingMs = Math.max(0, ((max - shown) / Math.max(0.5, activeRate)) * 1000);
-    glideRef.current = { baseRatio: pct, startedAt: now, rate: activeRate };
-    if (remainingMs > 40) {
-      Animated.timing(progressAnim, {
-        toValue: 1,
-        duration: remainingMs,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      }).start();
-    }
-  }, [pct, shown, max, known, isPlaying, buffering, dragValue, seekNonce, controlsDisabled, activeRate, progressAnim]);
+    const leadMs = remote ? 270 : 165;
+    const leadSec = Math.min((leadMs / 1000) * activeRate, Math.max(0, max - shown));
+    const leadPct = Math.min(1, (shown + leadSec) / max);
+    Animated.timing(progressAnim, {
+      toValue: leadPct,
+      duration: leadMs - 15,
+      easing: Easing.linear,
+      useNativeDriver: true,
+    }).start();
+  }, [pct, shown, max, known, isPlaying, buffering, dragValue, seekNonce, controlsDisabled, activeRate, remote, progressAnim]);
 
   const valueAt = (x: number): number => {
     const w = Math.max(1, trackWidthRef.current);
