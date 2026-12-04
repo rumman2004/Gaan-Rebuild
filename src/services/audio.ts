@@ -779,6 +779,7 @@ async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): P
       await loadNativeDeck(mainDeck, src, {}, startAt);
       if (seq !== loadSeq || !playbackAudioAllowed()) {
         if (!playbackAudioAllowed()) await stopNativeDeck(mainDeck);
+        if (seq === loadSeq) usePlayer.setState({ buffering: false });
         return;
       }
       loadedId = track.id;
@@ -801,7 +802,10 @@ async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): P
       STREAM_MAX_KBPS[useSettings.getState().streamingQuality]
     );
     const cur = usePlayer.getState().queue[usePlayer.getState().index];
-    if (cur?.id !== track.id || seq !== loadSeq || !playbackAudioAllowed()) return;
+    if (cur?.id !== track.id || seq !== loadSeq || !playbackAudioAllowed()) {
+      if (seq === loadSeq) usePlayer.setState({ buffering: false });
+      return;
+    }
     if (resolved.lufs != null) setLoudness(track.id, resolved.lufs);
 
     refreshVolumes();
@@ -815,6 +819,7 @@ async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): P
     await loadNativeDeck(mainDeck, resolved.url, STREAM_HEADERS, startAt);
     if (seq !== loadSeq || !playbackAudioAllowed()) {
       if (!playbackAudioAllowed()) await stopNativeDeck(mainDeck);
+      if (seq === loadSeq) usePlayer.setState({ buffering: false });
       return;
     }
     loadedId = track.id;
@@ -829,7 +834,10 @@ async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): P
     if (trim && trim.tail > 0.05 && usePlayer.getState().playing) armSilenceTail(trim.tail);
   } catch (err) {
     const cur = usePlayer.getState().queue[usePlayer.getState().index];
-    if (cur?.id !== track.id || seq !== loadSeq || !playbackAudioAllowed()) return;
+    if (cur?.id !== track.id || seq !== loadSeq || !playbackAudioAllowed()) {
+      if (seq === loadSeq) usePlayer.setState({ buffering: false });
+      return;
+    }
     handleFailure(track, err);
   }
 }
@@ -1176,19 +1184,29 @@ export async function silenceAudio(): Promise<void> {
 }
 
 export async function syncPlaybackAudio(track: Track | null, playing: boolean): Promise<void> {
-  if (!initialized || !playbackAudioAllowed()) return;
+  if (!initialized || !playbackAudioAllowed()) {
+    if (usePlayer.getState().buffering) usePlayer.getState()._setBuffering(false);
+    return;
+  }
   if (!track) {
     await silenceAudio();
+    usePlayer.getState()._setBuffering(false);
     return;
   }
   if (loadingTask && loadingTask.id === track.id) {
     await loadingTask.promise;
   }
-  if (!initialized || !playbackAudioAllowed()) return;
+  if (!initialized || !playbackAudioAllowed()) {
+    if (usePlayer.getState().buffering) usePlayer.getState()._setBuffering(false);
+    return;
+  }
   if (loadedId !== track.id || !deckUri[mainDeck]) {
     await loadTrack(track, playing);
   }
-  if (!initialized || !playbackAudioAllowed() || loadedId !== track.id || !deckUri[mainDeck]) return;
+  if (!initialized || !playbackAudioAllowed() || loadedId !== track.id || !deckUri[mainDeck]) {
+    if (usePlayer.getState().buffering && !loadingTask) usePlayer.getState()._setBuffering(false);
+    return;
+  }
 
   const desiredPos = Math.max(0, usePlayer.getState().position);
   if (Math.abs(deckPos[mainDeck] - desiredPos) > 1.2) {
@@ -1208,9 +1226,12 @@ export async function syncPlaybackAudio(track: Track | null, playing: boolean): 
       updateMediaSession(track, true, deckPos[mainDeck]);
       const trim = silenceEdges(track.id);
       if (trim && trim.tail > 0.05) armSilenceTail(trim.tail);
+    } else if (usePlayer.getState().buffering) {
+      usePlayer.getState()._setBuffering(false);
     }
   } else {
     mainPlaying = false;
+    if (usePlayer.getState().buffering) usePlayer.getState()._setBuffering(false);
     stopPpRamp();
     await pauseNativeDeck(mainDeck);
     updateMediaSession(track, false, deckPos[mainDeck]);

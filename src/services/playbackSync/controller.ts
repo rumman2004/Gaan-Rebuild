@@ -9,6 +9,7 @@ import { useUI } from "../../store/ui";
 import { playbackAudioAllowed, setPlaybackAudioAllowed, setPlaybackResumeValidator } from "./audioGate";
 import { clearNativePlaybackLease, setNativePlaybackLease, setNativePlaybackLeaseRequired, subscribeAudioEvent } from "../audioBridge";
 import { getPlaybackIdentity, playbackDeviceName } from "./identity";
+import { recordPlaybackDiag } from "./diagnostics";
 import {
   isPlaybackInternal,
   setPlaybackIntentHandler,
@@ -77,15 +78,32 @@ function snapshot(): PlaybackSnapshot {
 }
 
 function waitForAudio(): Promise<void> {
-  if (usePlayer.getState().error) return Promise.reject(new Error("PLAYBACK_AUDIO_FAILED"));
-  if (!usePlayer.getState().buffering) return Promise.resolve();
+  const initial = usePlayer.getState();
+  if (initial.error) return Promise.reject(new Error("PLAYBACK_AUDIO_FAILED"));
+  if (!playbackAudioAllowed()) return Promise.reject(new Error("PLAYBACK_LEASE_EXPIRED"));
+  if (!initial.buffering) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       off();
-      reject(new Error("PLAYBACK_AUDIO_TIMEOUT"));
-    }, 8000);
+      const latest = usePlayer.getState();
+      if (latest.error) {
+        reject(new Error("PLAYBACK_AUDIO_FAILED"));
+        return;
+      }
+      if (!playbackAudioAllowed()) {
+        reject(new Error("PLAYBACK_LEASE_EXPIRED"));
+        return;
+      }
+      recordPlaybackDiag({
+        reason: "audio_buffer_wait_elapsed",
+        severity: "warn",
+        detail: { trackId: latest.queue[latest.index]?.id ?? null, playing: latest.playing },
+      });
+      latest._setBuffering(false);
+      resolve();
+    }, 20000);
     const off = usePlayer.subscribe((state) => {
-      if (!state.error && state.buffering) return;
+      if (!state.error && state.buffering && playbackAudioAllowed()) return;
       clearTimeout(timer);
       off();
       if (state.error) reject(new Error("PLAYBACK_AUDIO_FAILED"));
@@ -102,7 +120,15 @@ async function applyState(
 ): Promise<void | false> {
   if (inRoom()) {
     setPlaybackAudioAllowed(audible);
-    if (!audible) silenceAudio();
+    if (!audible) {
+      void silenceAudio().catch((error: unknown) => {
+        recordPlaybackDiag({
+          reason: "room_silence_failed",
+          severity: "warn",
+          errorCode: playbackError(error),
+        });
+      });
+    }
     return false;
   }
   const wasAudible = playbackAudioAllowed();

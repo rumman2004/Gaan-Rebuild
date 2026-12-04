@@ -119,6 +119,7 @@ export class MobilePlaybackCoordinator {
   private authenticating = false;
   private pendingTokenRefresh = false;
   private forceSessionRefresh = false;
+  private resetServiceOnReconnect = false;
   private lastErrorCode: string | null = null;
   private lastHeartbeatMs: number | null = null;
   private channelState: PlaybackChannelState = "idle";
@@ -384,6 +385,11 @@ export class MobilePlaybackCoordinator {
     this.identity ??= await this.env.identity();
     if (!this.running || generation !== this.generation || userId !== this.env.userId()) throw new Error("PLAYBACK_SESSION_CHANGED");
     if (!this.instanceId) this.instanceId = this.env.uuid();
+    if (this.resetServiceOnReconnect) {
+      this.resetServiceOnReconnect = false;
+      await this.dispose();
+      if (!this.running || generation !== this.generation || userId !== this.env.userId()) throw new Error("PLAYBACK_SESSION_CHANGED");
+    }
     if (!this.service || !this.transport) {
       this.transport = this.env.transport({ userId, deviceId: this.identity.deviceId, instanceId: this.instanceId });
       this.channelState = this.transport.getChannelState?.() ?? "idle";
@@ -468,7 +474,10 @@ export class MobilePlaybackCoordinator {
     this.channelOff?.(); this.channelOff = null;
     if (service?.getState().deviceId) {
       try { await service.disconnect(); }
-      catch (error) { service.stop(); console.warn("[Gaan] Playback disconnect failed:", messageOf(error)); }
+      catch (error) {
+        void service.stop().catch(() => undefined);
+        console.warn("[Gaan] Playback disconnect failed:", messageOf(error));
+      }
     }
     if (transport) {
       await transport.close();
@@ -484,13 +493,16 @@ export class MobilePlaybackCoordinator {
       if (code === "PLAYBACK_SESSION_EXPIRED" || code === "PLAYBACK_AUTH_REQUIRED") {
         this.forceSessionRefresh = true;
       }
+      if (code === "PLAYBACK_AUDIO_TIMEOUT" || code === "PLAYBACK_AUDIO_FAILED") {
+        this.resetServiceOnReconnect = true;
+      }
       if (terminal.has(code)) {
         this.blockedSession = this.sessionKey;
         this.blockedError = code;
         this.cancel("retryTimer");
         this.serviceOff?.();
         this.serviceOff = null;
-        this.service?.stop();
+        void this.service?.stop().catch(() => undefined);
         this.emit({ ...signedOut(), phase: "error", error: code, lastErrorCode: code }, "service_state");
         return;
       }
@@ -536,13 +548,16 @@ export class MobilePlaybackCoordinator {
     if (code === "PLAYBACK_SESSION_EXPIRED" || code === "PLAYBACK_AUTH_REQUIRED") {
       this.forceSessionRefresh = true;
     }
+    if (code === "PLAYBACK_AUDIO_TIMEOUT" || code === "PLAYBACK_AUDIO_FAILED") {
+      this.resetServiceOnReconnect = true;
+    }
     this.transport?.invalidate(code);
     if (terminal.has(code)) {
       this.blockedSession = this.sessionKey; this.blockedError = code;
       this.cancel("retryTimer");
       this.serviceOff?.();
       this.serviceOff = null;
-      this.service?.stop();
+      void this.service?.stop().catch(() => undefined);
       this.emit({ ...signedOut(), phase: "error", error: code, lastErrorCode: code }, reason);
       return;
     }

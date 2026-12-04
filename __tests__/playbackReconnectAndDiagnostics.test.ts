@@ -39,6 +39,8 @@ import {
   testClock,
   USER,
 } from "./playbackSync.fixtures";
+import { syncPlaybackAudio } from "../src/services/audio";
+import { usePlayer } from "../src/store/player";
 import { useSession } from "../src/store/session";
 
 class TelemetrySimulatedTransport implements MobilePlaybackTransport {
@@ -535,5 +537,66 @@ describe("playback sync identity, reconnect, diagnostics, and failure recovery",
 
     cleanup2();
     await flushAsync();
+  });
+
+  test("stale buffering does not hang into PLAYBACK_AUDIO_TIMEOUT, and coordinator recovers after a silence stop-barrier timeout", async () => {
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+
+    // 1) Stale buffering when audio engine is not booted clears instead of leaving waitForAudio hung
+    usePlayer.setState({ buffering: true });
+    await syncPlaybackAudio(null, false);
+    expect(usePlayer.getState().buffering).toBe(false);
+
+    // 2) After a genuine 1500ms stop-barrier PLAYBACK_AUDIO_TIMEOUT, retry resets the poisoned service & recovers
+    const transport = new TelemetrySimulatedTransport();
+    const audio = audioAdapter();
+    let failSilence = true;
+    audio.silence.mockImplementation(() =>
+      failSilence ? new Promise<void>(() => {}) : Promise.resolve(),
+    );
+
+    const env: PlaybackEnvironment = {
+      userId: () => USER,
+      session: async () => ({ userId: USER, sessionId: "sess-audio", accessToken: "jwt-audio" }),
+      identity: async () => ({ deviceId: DEVICE, name: "Phone" }),
+      saveName: async (name) => ({ deviceId: DEVICE, name }),
+      uuid: () => INSTANCE,
+      foreground: () => true,
+      onForeground: () => () => {},
+      onProfile: () => () => {},
+      onToken: () => () => {},
+      onNetwork: () => () => {},
+      transport: () => transport,
+      platform: "android",
+      appVersion: "1.31",
+    };
+
+    transport.value = response(state({ activeDeviceId: OTHER, activeInstanceId: OTHER_INSTANCE }));
+    const coordinator = new MobilePlaybackCoordinator(audio, testClock, env);
+    const stop = coordinator.start();
+
+    // Register triggers silence() because device is not active -> hangs 1500ms -> PLAYBACK_AUDIO_TIMEOUT
+    await flushAsync();
+    await jest.advanceTimersByTimeAsync(1500);
+    await flushAsync();
+    expect(coordinator.getState()).toMatchObject({
+      phase: "error",
+      error: "PLAYBACK_AUDIO_TIMEOUT",
+      lastErrorCode: "PLAYBACK_AUDIO_TIMEOUT",
+    });
+
+    // Clear native stall and allow backoff retry -> disposes poisoned silenceTask and connects cleanly
+    failSilence = false;
+    await jest.advanceTimersByTimeAsync(1100);
+    await flushAsync();
+    expect(coordinator.getState()).toMatchObject({
+      phase: "connected",
+      error: null,
+      lastErrorCode: "PLAYBACK_AUDIO_TIMEOUT",
+    });
+
+    stop();
+    await flushAsync();
+    warnSpy.mockRestore();
   });
 });
