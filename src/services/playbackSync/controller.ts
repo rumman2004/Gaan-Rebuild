@@ -39,20 +39,45 @@ export function onPlaybackReceipt(listener: (receipt: PlaybackCommandReceipt) =>
   return () => receiptListeners.delete(listener);
 }
 
+const CTRL_CHARS_RE = /[\u0000-\u001f\u007f]/g;
+
+function cleanText(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  return value.replace(CTRL_CHARS_RE, " ").slice(0, max);
+}
+
+function safePlayingFrom(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.replace(CTRL_CHARS_RE, "").trim().slice(0, 200);
+  return trimmed && /^[A-Za-z0-9_:-]+$/.test(trimmed) ? trimmed : null;
+}
+
 function wireTrack(track: Track): Track {
   const { id, title, artist, duration, album, albumId, artistId, explicit, episode } = track;
+  const cleanTitle = cleanText(title, 300) || cleanText(id, 100) || "Untitled";
+  const cleanArtist = cleanText(artist, 300);
+  const safeDuration =
+    typeof duration === "number" && Number.isFinite(duration) ? Math.max(0, Math.min(86400, duration)) : 0;
+  const safeThumb =
+    typeof track.thumb === "string" && /^https:\/\/[^/\s]+/.test(track.thumb)
+      ? cleanText(track.thumb, 2048)
+      : "";
+  const safeArtistImage =
+    typeof track.artistImage === "string" && /^https:\/\/[^/\s]+/.test(track.artistImage)
+      ? cleanText(track.artistImage, 2048)
+      : undefined;
   return {
     id,
-    title,
-    artist,
-    duration,
-    thumb: track.thumb.startsWith("https://") ? track.thumb : "",
-    ...(album !== undefined ? { album } : {}),
-    ...(albumId !== undefined ? { albumId } : {}),
-    ...(artistId !== undefined ? { artistId } : {}),
-    ...(explicit !== undefined ? { explicit } : {}),
-    ...(episode !== undefined ? { episode } : {}),
-    ...(track.artistImage?.startsWith("https://") ? { artistImage: track.artistImage } : {}),
+    title: cleanTitle,
+    artist: cleanArtist,
+    duration: safeDuration,
+    thumb: safeThumb,
+    ...(typeof album === "string" ? { album: cleanText(album, 300) } : {}),
+    ...(typeof albumId === "string" ? { albumId: cleanText(albumId, 300) } : {}),
+    ...(typeof artistId === "string" ? { artistId: cleanText(artistId, 300) } : {}),
+    ...(typeof explicit === "boolean" ? { explicit } : {}),
+    ...(typeof episode === "boolean" ? { episode } : {}),
+    ...(safeArtistImage !== undefined ? { artistImage: safeArtistImage } : {}),
     ...(id.startsWith("local:")
       ? { originDeviceId: track.originDeviceId ?? usePlayback.getState().deviceId ?? undefined }
       : {}),
@@ -73,7 +98,7 @@ function snapshot(): PlaybackSnapshot {
     playbackRate: inRoom() ? 1 : useSettings.getState().playbackSpeed,
     autoplayCount: Math.max(0, Math.min(state.autoplayCount, state.queue.length - state.index - 1)),
     unshuffled: state.unshuffled,
-    playingFrom: state.playingFrom,
+    playingFrom: safePlayingFrom(state.playingFrom),
   };
 }
 
@@ -254,6 +279,10 @@ function applyIntent(intent: PlaybackIntent): void {
 }
 
 async function send(intent: PlaybackIntent): Promise<void> {
+  if (publishTimer) {
+    clearTimeout(publishTimer);
+    publishTimer = null;
+  }
   const activeCoordinator = coordinator;
   if (!activeCoordinator || inRoom()) return;
   const playback = activeCoordinator.getState();
@@ -288,7 +317,7 @@ async function send(intent: PlaybackIntent): Promise<void> {
     Object.assign(values, {
       queue: intent.queue.map(wireTrack),
       index: intent.index,
-      playingFrom: intent.playingFrom ?? null,
+      playingFrom: safePlayingFrom(intent.playingFrom),
     });
   }
   if (intent.type === "queue_add") {

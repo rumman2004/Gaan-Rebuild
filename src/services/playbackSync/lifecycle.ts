@@ -256,10 +256,43 @@ export class MobilePlaybackCoordinator {
 
   transfer = (deviceId: string): Promise<PlaybackResponse> => this.run(() => this.requireService().transfer(deviceId));
   claim(snapshot?: PlaybackSnapshot): Promise<PlaybackResponse> { return this.run(() => this.requireService().claim(snapshot)); }
-  command(type: PlaybackCommandType, payload: Record<string, unknown> = {}): Promise<PlaybackResponse> {
-    return this.run(() => this.requireService().command(type, payload));
+  async command(type: PlaybackCommandType, payload: Record<string, unknown> = {}): Promise<PlaybackResponse> {
+    try {
+      return await this.requireService().command(type, payload);
+    } catch (error) {
+      const code = messageOf(error);
+      if (code === "PLAYBACK_INVALID_PAYLOAD" || code === "PLAYBACK_TRACK_UNAVAILABLE") {
+        recordPlaybackDiag({
+          reason: "command_rejected_nonfatal",
+          severity: "warn",
+          errorCode: code,
+          detail: { type },
+        });
+        throw error;
+      }
+      this.report(error, "command_failed");
+      throw error;
+    }
   }
-  publish(): Promise<PlaybackResponse> { return this.run(() => this.requireService().publish()); }
+
+  async publish(): Promise<PlaybackResponse> {
+    try {
+      return await this.requireService().publish();
+    } catch (error) {
+      const code = messageOf(error);
+      if (
+        code === "PLAYBACK_STALE_STATE" ||
+        code === "PLAYBACK_COMMAND_PENDING" ||
+        code === "PLAYBACK_LEASE_BLOCKED" ||
+        code === "PLAYBACK_SESSION_CHANGED"
+      ) {
+        recordPlaybackDiag({ reason: "publish_superseded", severity: "info", errorCode: code });
+        return await this.run(() => this.requireService().request("get"));
+      }
+      this.report(error, "publish_failed");
+      throw error;
+    }
+  }
 
   async renameDevice(value: string): Promise<void> {
     const name = playbackDeviceName(value);

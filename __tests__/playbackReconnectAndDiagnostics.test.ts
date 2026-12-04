@@ -9,6 +9,7 @@ import {
 } from "../src/services/playbackSync/diagnostics";
 import {
   createPlaybackAudioAdapter,
+  installPlayerRouting,
   startPlaybackCoordinator,
   stopPlaybackCoordinator,
 } from "../src/services/playbackSync/controller";
@@ -40,6 +41,7 @@ import {
   USER,
 } from "./playbackSync.fixtures";
 import { syncPlaybackAudio } from "../src/services/audio";
+import { usePlayback } from "../src/store/playback";
 import { usePlayer } from "../src/store/player";
 import { useSession } from "../src/store/session";
 
@@ -598,5 +600,117 @@ describe("playback sync identity, reconnect, diagnostics, and failure recovery",
     stop();
     await flushAsync();
     warnSpy.mockRestore();
+  });
+
+  test("changing song while another is playing survives publish races, superseded acks, and sanitizes track/playingFrom", async () => {
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+
+    const t = new SimulatedPlaybackTransport();
+    t.value = response(state({ activeDeviceId: DEVICE, activeInstanceId: INSTANCE, playing: true }));
+    const origRequest = t.request.bind(t);
+    let failPublishWithPending = false;
+    let failAckWithStale = false;
+    const ackCalls: string[] = [];
+
+    jest.spyOn(t, "request").mockImplementation(async (action, payload, reqId) => {
+      if (action === "publish" && failPublishWithPending) {
+        throw new Error("PLAYBACK_COMMAND_PENDING");
+      }
+      if (action === "ack") {
+        ackCalls.push(String(payload.commandId));
+        if (failAckWithStale) {
+          throw new Error("PLAYBACK_STALE_STATE");
+        }
+      }
+      return origRequest(action, payload, reqId);
+    });
+
+    const env: PlaybackEnvironment = {
+      userId: () => USER,
+      session: async () => ({ userId: USER, sessionId: "sess-change", accessToken: "jwt-change" }),
+      identity: async () => ({ deviceId: DEVICE, name: "Phone" }),
+      saveName: async (name) => ({ deviceId: DEVICE, name }),
+      uuid: () => INSTANCE,
+      foreground: () => true,
+      onForeground: () => () => {},
+      onProfile: () => () => {},
+      onToken: () => () => {},
+      onNetwork: () => () => {},
+      transport: () => t,
+      platform: "android",
+      appVersion: "1.31",
+    };
+
+    installPlayerRouting();
+    const coordinator = new MobilePlaybackCoordinator(createPlaybackAudioAdapter(), testClock, env);
+    startPlaybackCoordinator(coordinator);
+    await flushAsync();
+    expect(usePlayback.getState()).toMatchObject({ phase: "connected", hasLease: true });
+
+    // 1) Optimistic publish concurrency race (PLAYBACK_COMMAND_PENDING) must NOT drop sync offline
+    failPublishWithPending = true;
+    await expect(coordinator.publish()).resolves.toMatchObject({ state: expect.any(Object) });
+    expect(usePlayback.getState().phase).toBe("connected");
+    failPublishWithPending = false;
+
+    // 2) Rapid song change with unsanitized playingFrom/track fields + superseded ack (PLAYBACK_STALE_STATE) stays connected
+    failAckWithStale = true;
+    t.value = response(state({
+      activeDeviceId: DEVICE,
+      activeInstanceId: INSTANCE,
+      playing: true,
+      seq: 2,
+    }));
+    t.value.command = {
+      commandId: COMMAND,
+      action: "command",
+      type: "play_queue",
+      sourceDeviceId: DEVICE,
+      targetDeviceId: DEVICE,
+      targetInstanceId: INSTANCE,
+      ownerEpoch: 1,
+      seq: 2,
+      status: "pending",
+      errorCode: null,
+      createdMs: Date.now(),
+      acknowledgedMs: null,
+    };
+
+    usePlayer.getState().playQueue(
+      [{
+        id: "xy123456789",
+        title: "Next\nSong",
+        artist: "Artist",
+        duration: Number.NaN,
+        thumb: "http://insecure.example/a.jpg",
+        album: null as unknown as string,
+      }],
+      0,
+      "Liked Songs" as unknown as string,
+    );
+    await flushAsync();
+
+    const cmdCall = t.calls.find((c) => c.action === "command" && c.payload.type === "play_queue");
+    expect(cmdCall?.payload).toMatchObject({
+      type: "play_queue",
+      playingFrom: null,
+      queue: [
+        {
+          id: "xy123456789",
+          title: "Next Song",
+          artist: "Artist",
+          duration: 0,
+          thumb: "",
+        },
+      ],
+    });
+    expect("album" in ((cmdCall?.payload.queue as Record<string, unknown>[])[0] ?? {})).toBe(false);
+    expect(ackCalls).toContain(COMMAND);
+    expect(usePlayback.getState().phase).toBe("connected");
+
+    await stopPlaybackCoordinator(true);
+    warnSpy.mockRestore();
+    logSpy.mockRestore();
   });
 });

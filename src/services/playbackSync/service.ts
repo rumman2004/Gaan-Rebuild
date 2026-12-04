@@ -202,7 +202,15 @@ export class PlaybackSyncService {
       for (const receipt of [...response.commands, ...(response.command ? [response.command] : [])]) this.emitReceipt(receipt);
       return response;
     } catch (error) {
-      if (playbackError(error) !== "PLAYBACK_LEASE_BLOCKED") await this.fail(error, generation);
+      const code = playbackError(error);
+      const nonFatalForPublish =
+        action === "publish" &&
+        (code === "PLAYBACK_STALE_STATE" || code === "PLAYBACK_COMMAND_PENDING" || code === "PLAYBACK_LEASE_BLOCKED");
+      const nonFatalForBadTrack =
+        action === "command" && (code === "PLAYBACK_INVALID_PAYLOAD" || code === "PLAYBACK_TRACK_UNAVAILABLE");
+      if (code !== "PLAYBACK_LEASE_BLOCKED" && !nonFatalForPublish && !nonFatalForBadTrack) {
+        await this.fail(error, generation);
+      }
       throw error;
     }
   }
@@ -324,9 +332,23 @@ export class PlaybackSyncService {
       const receipts = response.command ? [...response.commands, response.command] : response.commands;
       for (const receipt of receipts) {
         if (!this.targetsCurrent(receipt) || this.applied.has(receipt.commandId)) continue;
-        await this.ack(receipt, "applied", generation);
-        this.applied.add(receipt.commandId);
-        if (this.applied.size > 200) this.applied.delete(this.applied.values().next().value ?? "");
+        try {
+          await this.ack(receipt, "applied", generation);
+          this.applied.add(receipt.commandId);
+          if (this.applied.size > 200) this.applied.delete(this.applied.values().next().value ?? "");
+        } catch (ackError) {
+          const ackCode = playbackError(ackError);
+          if (ackCode === "PLAYBACK_STALE_STATE" || ackCode === "PLAYBACK_COMMAND_NOT_FOUND") {
+            recordPlaybackDiag({
+              reason: "ack_superseded",
+              severity: "info",
+              errorCode: ackCode,
+              detail: { commandId: receipt.commandId, action: receipt.type },
+            });
+            break;
+          }
+          throw ackError;
+        }
       }
     } catch (error) {
       let failure = error;
@@ -336,8 +358,16 @@ export class PlaybackSyncService {
       for (const receipt of [...response.commands, ...(response.command ? [response.command] : [])]) {
         if (receipt.status !== "pending" || reported.has(receipt.commandId)) continue;
         reported.add(receipt.commandId);
-        if (this.targetsCurrent(receipt)) await this.ack(receipt, "failed", generation, playbackError(failure));
-        else {
+        if (this.targetsCurrent(receipt)) {
+          try {
+            await this.ack(receipt, "failed", generation, playbackError(failure));
+          } catch (ackError) {
+            const ackCode = playbackError(ackError);
+            if (ackCode !== "PLAYBACK_STALE_STATE" && ackCode !== "PLAYBACK_COMMAND_NOT_FOUND") {
+              throw ackError;
+            }
+          }
+        } else {
           // Only the target may persist an ack. Report this device's stop failure locally.
           this.emitReceipt({ ...receipt, status: "failed", errorCode: playbackError(failure), acknowledgedMs: null });
         }
