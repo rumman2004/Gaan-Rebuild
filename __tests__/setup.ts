@@ -165,6 +165,8 @@ jest.mock("expo-application", () => ({
   applicationId: "com.gaan.mobile",
   nativeApplicationVersion: "1.30",
   nativeBuildVersion: "1",
+  getAndroidId: jest.fn(() => null),
+  getIosIdForVendorAsync: jest.fn(async () => null),
 }));
 
 jest.mock("expo-constants", () => ({
