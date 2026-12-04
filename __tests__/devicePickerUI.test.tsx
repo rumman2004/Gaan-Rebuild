@@ -224,12 +224,50 @@ describe("Phase 4 & 5 remote indicator, ConnectDeviceButton, DevicePickerModal, 
     await render(<SettingsScreen />);
     expect(screen.getByText("Playback devices")).toBeTruthy();
     expect(screen.getByText("This phone's device name")).toBeTruthy();
-    expect(screen.getByText("Playback sync status")).toBeTruthy();
+    expect(screen.getByText("Sync status")).toBeTruthy();
     expect(screen.getByText("Remove other playback devices")).toBeTruthy();
     expect(screen.getByText("Remove from playback devices")).toBeTruthy();
     expect(
       screen.getByText("Ends multi-device playback on this phone (keeps your account signed in)")
     ).toBeTruthy();
+  });
+
+  test("SettingsScreen renders Sync status telemetry and Retry recovers from disconnected state", async () => {
+    transport.fail = "PLAYBACK_INVALID_RESPONSE";
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5000);
+      await flushMicrotasks();
+    });
+
+    await render(<SettingsScreen />);
+    expect(screen.getByText("Sync status")).toBeTruthy();
+    expect(screen.getByText(/Failed/)).toBeTruthy();
+    expect(screen.getByText(/Last error: PLAYBACK_INVALID_RESPONSE/)).toBeTruthy();
+    expect(screen.getByText(/Last heartbeat:/)).toBeTruthy();
+    expect(screen.getByText(/Channel:/)).toBeTruthy();
+
+    // Retry while failing shows error toast instead of success toast
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText("Retry"));
+      await flushMicrotasks();
+    });
+    expect(useUI.getState().toasts.at(-1)).toMatchObject({
+      kind: "error",
+      message: "PLAYBACK_INVALID_RESPONSE",
+    });
+
+    // Clear fault and press Retry -> recovers to Connected
+    transport.fail = null;
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText("Retry"));
+      await flushMicrotasks();
+    });
+    expect(usePlayback.getState()).toMatchObject({ phase: "connected", error: null });
+    expect(screen.getByText(/Connected · \d+ online device/)).toBeTruthy();
+    expect(useUI.getState().toasts.at(-1)).toMatchObject({
+      kind: "success",
+      message: "Reconnected playback sync",
+    });
   });
 
   test("DevicePickerModal always displays current own device and Audio output shortcut even when offline or guest", async () => {
