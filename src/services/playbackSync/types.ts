@@ -103,6 +103,14 @@ export interface PlaybackQueuePage {
   serverMs: number;
 }
 
+export type PlaybackChannelState =
+  | "idle"
+  | "subscribing"
+  | "subscribed"
+  | "error"
+  | "timed_out"
+  | "closed";
+
 export interface PlaybackLocalState {
   phase: "signed-out" | "connecting" | "connected" | "reconnecting" | "error";
   deviceId: string | null;
@@ -111,6 +119,10 @@ export interface PlaybackLocalState {
   state: PlaybackState | null;
   hasLease: boolean;
   error: string | null;
+  lastErrorCode?: string | null;
+  lastHeartbeatMs?: number | null;
+  channelState?: PlaybackChannelState;
+  retryAttempt?: number;
 }
 
 export interface PlaybackRequestTransport {

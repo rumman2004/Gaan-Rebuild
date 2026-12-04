@@ -1,7 +1,8 @@
 import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient, sessionInfoSync } from "../auth";
+import { recordPlaybackDiag } from "./diagnostics";
 import { playbackError } from "./service";
-import type { PlaybackAction, PlaybackEvent, PlaybackRequestTransport } from "./types";
+import type { PlaybackAction, PlaybackChannelState, PlaybackEvent, PlaybackRequestTransport } from "./types";
 import { assertQueuePage, assertResponse, validReceipt, validState } from "./validation";
 
 export interface PlaybackProcessIdentity {
@@ -15,6 +16,8 @@ export interface MobilePlaybackTransport extends PlaybackRequestTransport {
   reauthenticate(accessToken: string): Promise<void>;
   invalidate(error: string): void;
   close(): Promise<void>;
+  getChannelState?(): PlaybackChannelState;
+  onChannelState?(listener: (state: PlaybackChannelState) => void): () => void;
 }
 
 export class SupabasePlaybackTransport implements MobilePlaybackTransport {
@@ -25,6 +28,9 @@ export class SupabasePlaybackTransport implements MobilePlaybackTransport {
   private closed = false;
   private cancelSubscription: (() => void) | null = null;
   private listeners = new Set<(event: PlaybackEvent) => void>();
+
+  private channelStateValue: PlaybackChannelState = "idle";
+  private channelStateListeners = new Set<(state: PlaybackChannelState) => void>();
 
   constructor(
     private readonly identity: PlaybackProcessIdentity,
@@ -38,6 +44,21 @@ export class SupabasePlaybackTransport implements MobilePlaybackTransport {
   onEvent(listener: (event: PlaybackEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  getChannelState(): PlaybackChannelState {
+    return this.channelStateValue;
+  }
+
+  onChannelState(listener: (state: PlaybackChannelState) => void): () => void {
+    this.channelStateListeners.add(listener);
+    return () => this.channelStateListeners.delete(listener);
+  }
+
+  private setChannelState(next: PlaybackChannelState): void {
+    if (this.channelStateValue === next) return;
+    this.channelStateValue = next;
+    for (const listener of this.channelStateListeners) listener(next);
   }
 
   async request(action: PlaybackAction, payload: Record<string, unknown>, requestId: string): Promise<unknown> {
@@ -66,7 +87,17 @@ export class SupabasePlaybackTransport implements MobilePlaybackTransport {
     const { data, error, status } = result;
     this.requireClient();
     if (generation !== this.generation) throw new Error("PLAYBACK_SESSION_CHANGED");
-    if (error) throw rpcError(error, status);
+    if (error) {
+      const mapped = rpcError(error, status);
+      recordPlaybackDiag({
+        reason: "rpc_error",
+        severity: "warn",
+        errorCode: mapped.message,
+        channelState: this.channelStateValue,
+        detail: { action, status: status ?? -1 },
+      });
+      throw mapped;
+    }
     if (action === "queue") return assertQueuePage(data);
     // Postgres evaluates `d.device_id = s.active_device_id` as SQL NULL when no device is active yet.
     if (data && typeof data === "object" && !Array.isArray(data)) {
@@ -118,15 +149,30 @@ export class SupabasePlaybackTransport implements MobilePlaybackTransport {
         }
         diag.push(`serverMs=${typeof rec.serverMs}:${String(rec.serverMs)}`);
       }
-      console.warn(
-        `[Gaan] playback_request(${action}) invalid response shape:`,
-        rec ? `keys=${Object.keys(rec).join(",")} ${diag.join(" ")}` : typeof data
-      );
+      if (__DEV__) {
+        console.warn(
+          `[Gaan] playback_request(${action}) invalid response shape:`,
+          rec ? `keys=${Object.keys(rec).join(",")} ${diag.join(" ")}` : typeof data
+        );
+      }
+      recordPlaybackDiag({
+        reason: "invalid_rpc_response",
+        severity: "error",
+        errorCode: "PLAYBACK_INVALID_RESPONSE",
+        channelState: this.channelStateValue,
+        detail: { action },
+      });
       throw err;
     }
     if (response.state.userId !== this.identity.userId ||
         response.state.topic !== `playback:${this.identity.userId}:${response.state.transportEpoch}`) {
-      console.warn(`[Gaan] playback_request(${action}) user/topic mismatch`);
+      recordPlaybackDiag({
+        reason: "invalid_rpc_topic_or_user",
+        severity: "error",
+        errorCode: "PLAYBACK_INVALID_RESPONSE",
+        channelState: this.channelStateValue,
+        detail: { action },
+      });
       throw new Error("PLAYBACK_INVALID_RESPONSE");
     }
     return response;
@@ -156,10 +202,20 @@ export class SupabasePlaybackTransport implements MobilePlaybackTransport {
     this.generation += 1;
     this.listeners.clear();
     await this.leaveChannel(this.clientProvider());
+    this.setChannelState("closed");
+    this.channelStateListeners.clear();
   }
 
   invalidate(error: string): void {
-    this.emit({ event: "connection", payload: { phase: error === "PLAYBACK_CONNECTION_FAILED" ? "reconnecting" : "error", error } });
+    const phase = error === "PLAYBACK_CONNECTION_FAILED" ? "reconnecting" : "error";
+    recordPlaybackDiag({
+      reason: "transport_invalidated",
+      severity: phase === "error" ? "error" : "warn",
+      to: phase,
+      errorCode: error,
+      channelState: this.channelStateValue,
+    });
+    this.emit({ event: "connection", payload: { phase, error } });
   }
 
   private requireClient(): SupabaseClient {
@@ -188,6 +244,7 @@ export class SupabasePlaybackTransport implements MobilePlaybackTransport {
     });
 
     try {
+      this.setChannelState("subscribing");
       await new Promise<void>((resolve, reject) => {
         let settled = false;
         const finish = (error?: Error): void => {
@@ -198,15 +255,36 @@ export class SupabasePlaybackTransport implements MobilePlaybackTransport {
           if (error) reject(error);
           else resolve();
         };
-        const timer = setTimeout(() => finish(new Error("PLAYBACK_CONNECTION_FAILED")), 10000);
+        const timer = setTimeout(() => {
+          this.setChannelState("timed_out");
+          recordPlaybackDiag({
+            reason: "realtime_subscribe_timeout",
+            severity: "warn",
+            to: "reconnecting",
+            errorCode: "PLAYBACK_CONNECTION_FAILED",
+            channelState: "timed_out",
+          });
+          finish(new Error("PLAYBACK_CONNECTION_FAILED"));
+        }, 10000);
         this.cancelSubscription = () => finish(new Error("PLAYBACK_SESSION_CHANGED"));
         channel.subscribe((status) => {
           if (!current()) return;
           if (status === "SUBSCRIBED") {
             this.topic = topic;
+            this.setChannelState("subscribed");
             finish();
           } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+            const mappedState: PlaybackChannelState =
+              status === "CHANNEL_ERROR" ? "error" : status === "TIMED_OUT" ? "timed_out" : "closed";
             this.topic = null;
+            this.setChannelState(mappedState);
+            recordPlaybackDiag({
+              reason: `realtime_channel_${mappedState}`,
+              severity: "warn",
+              to: "reconnecting",
+              errorCode: "PLAYBACK_CONNECTION_FAILED",
+              channelState: mappedState,
+            });
             this.emit({ event: "connection", payload: { phase: "reconnecting", error: "PLAYBACK_CONNECTION_FAILED" } });
             finish(new Error("PLAYBACK_CONNECTION_FAILED"));
           }
@@ -222,15 +300,43 @@ export class SupabasePlaybackTransport implements MobilePlaybackTransport {
     const channel = this.channel;
     this.channel = null;
     this.topic = null;
+    if (!this.closed && this.channelStateValue === "subscribed") {
+      this.setChannelState("idle");
+    } else if (!this.closed && this.channelStateValue === "subscribing") {
+      this.setChannelState("idle");
+    }
     this.cancelSubscription?.();
     this.cancelSubscription = null;
     if (channel && client) {
-      const result = await client.removeChannel(channel);
-      if (result !== "ok") throw new Error("PLAYBACK_CHANNEL_CLOSE_FAILED");
+      try {
+        const result = await client.removeChannel(channel);
+        if (result !== "ok") {
+          recordPlaybackDiag({
+            reason: "channel_close_non_ok",
+            severity: "warn",
+            channelState: this.channelStateValue,
+            detail: { result: String(result) },
+          });
+        }
+      } catch (err) {
+        recordPlaybackDiag({
+          reason: "channel_close_error",
+          severity: "warn",
+          channelState: this.channelStateValue,
+          detail: { error: err instanceof Error ? err.message : String(err) },
+        });
+      }
     }
   }
 
   private emitError(error: string): void {
+    recordPlaybackDiag({
+      reason: "realtime_payload_error",
+      severity: "error",
+      to: "error",
+      errorCode: error,
+      channelState: this.channelStateValue,
+    });
     this.emit({ event: "connection", payload: { phase: "error", error } });
   }
 
@@ -243,6 +349,14 @@ function rpcError(error: { message: string; code?: string }, status: number): Er
   if (/PLAYBACK_[A-Z0-9_]+/.test(error.message)) return new Error(playbackError(new Error(error.message)));
   if (status === 401) return new Error("PLAYBACK_SESSION_EXPIRED");
   if (error.code === "PGRST202" || error.code === "42883") return new Error("PLAYBACK_SETUP_REQUIRED");
-  if (status === 0 || /fetch|network/i.test(error.message)) return new Error("PLAYBACK_CONNECTION_FAILED");
+  if (
+    status === 0 ||
+    status === 408 ||
+    status === 429 ||
+    status >= 500 ||
+    /fetch|network|timeout|timed out|abort/i.test(error.message)
+  ) {
+    return new Error("PLAYBACK_CONNECTION_FAILED");
+  }
   return new Error(`PLAYBACK_RPC_FAILED: ${error.message.slice(0, 240)}`);
 }

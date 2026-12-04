@@ -27,6 +27,7 @@ import type {
 
 let coordinator: MobilePlaybackCoordinator | null = null;
 let stopSubscription: ((stopInstance?: boolean) => void) | null = null;
+let coordinatorTeardown: Promise<void> = Promise.resolve();
 let routingInstalled = false;
 let publishTimer: ReturnType<typeof setTimeout> | null = null;
 let leaseSyncChain: Promise<void> = Promise.resolve();
@@ -442,6 +443,7 @@ export function startPlaybackCoordinator(
     stopSubscription = null;
   }
   const instance = customCoordinator ?? new MobilePlaybackCoordinator(createPlaybackAudioAdapter());
+  instance.setPreconnectGate?.(coordinatorTeardown);
   coordinator = instance;
   void setNativePlaybackLeaseRequired(sessionInfoSync().mode === "account");
   setPlaybackResumeValidator(() => {
@@ -484,7 +486,14 @@ export function startPlaybackCoordinator(
     setPlaybackIntentHandler(null);
     offState();
     offReceipt();
-    if (stopInstance) offStart();
+    if (stopInstance) {
+      offStart();
+      if (typeof instance.stop === "function") {
+        coordinatorTeardown = coordinatorTeardown
+          .then(() => instance.stop())
+          .catch(() => undefined);
+      }
+    }
     offLeaseExpired();
     setPlaybackResumeValidator(null);
     void clearNativePlaybackLease();
@@ -509,7 +518,11 @@ export async function stopPlaybackCoordinator(allowGuest = false): Promise<void>
   const cleanup = stopSubscription;
   coordinator = null;
   stopSubscription = null;
-  if (active) await active.stop();
+  if (active) {
+    const stopping = active.stop().catch(() => undefined);
+    coordinatorTeardown = coordinatorTeardown.then(() => stopping);
+    await stopping;
+  }
   cleanup?.(false);
   setPlaybackAudioAllowed(allowGuest);
   resetPlaybackStore();

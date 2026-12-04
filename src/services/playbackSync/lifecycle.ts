@@ -4,10 +4,11 @@ import { AppState, Platform } from "react-native";
 import pkg from "../../../package.json";
 import { getSupabaseClient, onAuthChanged, onPlaybackAuthChanged, sessionInfoSync } from "../auth";
 import { base64DecodeUtf8 } from "../../utils/crypto";
+import { logPlaybackTransition, recordPlaybackDiag } from "./diagnostics";
 import { getPlaybackIdentity, installPlaybackCrypto, newPlaybackUuid, playbackDeviceName, setPlaybackDeviceName, type PlaybackIdentity } from "./identity";
 import { PlaybackSyncService, type PlaybackClock } from "./service";
 import { SupabasePlaybackTransport, type MobilePlaybackTransport, type PlaybackProcessIdentity } from "./transport";
-import type { PlaybackAudioAdapter, PlaybackCommandReceipt, PlaybackCommandType, PlaybackLocalState, PlaybackResponse, PlaybackSnapshot } from "./types";
+import type { PlaybackAudioAdapter, PlaybackChannelState, PlaybackCommandReceipt, PlaybackCommandType, PlaybackLocalState, PlaybackResponse, PlaybackSnapshot } from "./types";
 
 export interface PlaybackAuthSession {
   userId: string;
@@ -38,7 +39,17 @@ const clock: PlaybackClock = {
 };
 
 const signedOut = (): PlaybackLocalState => ({
-  phase: "signed-out", deviceId: null, instanceId: null, devices: [], state: null, hasLease: false, error: null,
+  phase: "signed-out",
+  deviceId: null,
+  instanceId: null,
+  devices: [],
+  state: null,
+  hasLease: false,
+  error: null,
+  lastErrorCode: null,
+  lastHeartbeatMs: null,
+  channelState: "idle",
+  retryAttempt: 0,
 });
 
 async function playbackSession(refresh: boolean): Promise<PlaybackAuthSession> {
@@ -73,7 +84,11 @@ const environment: PlaybackEnvironment = {
   appVersion: pkg.version || Application.nativeApplicationVersion || "1.30",
 };
 
-const terminal = new Set(["PLAYBACK_DEVICE_REVOKED", "PLAYBACK_INSTANCE_REPLACED", "PLAYBACK_SESSION_EXPIRED", "PLAYBACK_AUTH_REQUIRED"]);
+const terminal = new Set([
+  "PLAYBACK_DEVICE_REVOKED",
+  "PLAYBACK_INSTANCE_REPLACED",
+  "PLAYBACK_SETUP_REQUIRED",
+]);
 
 export class MobilePlaybackCoordinator {
   private service: PlaybackSyncService | null = null;
@@ -81,6 +96,7 @@ export class MobilePlaybackCoordinator {
   private off: (() => void)[] = [];
   private serviceOff: (() => void) | null = null;
   private receiptOff: (() => void) | null = null;
+  private channelOff: (() => void) | null = null;
   private listeners = new Set<(state: PlaybackLocalState) => void>();
   private receiptListeners = new Set<(receipt: PlaybackCommandReceipt) => void>();
   private current = signedOut();
@@ -101,11 +117,19 @@ export class MobilePlaybackCoordinator {
   private topicTask: Promise<void> | null = null;
   private topic: string | null = null;
   private authenticating = false;
+  private pendingTokenRefresh = false;
+  private forceSessionRefresh = false;
+  private lastErrorCode: string | null = null;
+  private lastHeartbeatMs: number | null = null;
+  private channelState: PlaybackChannelState = "idle";
+  private preconnectGate: Promise<void> | null = null;
+  private stopTask: Promise<void> | null = null;
 
   constructor(private readonly audio: PlaybackAudioAdapter, private readonly time = clock, private readonly env = environment) {}
 
   getState = (): PlaybackLocalState => this.current;
   getService(): PlaybackSyncService | null { return this.service; }
+  setPreconnectGate(gate: Promise<void>): void { this.preconnectGate = gate; }
 
   subscribe = (listener: (state: PlaybackLocalState) => void): (() => void) => {
     this.listeners.add(listener);
@@ -133,7 +157,15 @@ export class MobilePlaybackCoordinator {
         this.deferConnect();
       }),
       this.env.onToken((event) => {
-        if (event === "SIGNED_OUT") { this.generation += 1; this.service?.stop(); }
+        if (event === "SIGNED_OUT") {
+          this.generation += 1;
+          this.forceSessionRefresh = false;
+          this.service?.stop();
+        }
+        if (event === "TOKEN_REFRESHED") {
+          this.forceSessionRefresh = false;
+          if (this.authenticating || this.connecting) this.pendingTokenRefresh = true;
+        }
         if (!this.authenticating) this.deferConnect();
       }),
       this.env.onNetwork((available) => {
@@ -144,25 +176,82 @@ export class MobilePlaybackCoordinator {
           this.cancel("heartbeat"); this.cancel("retryTimer");
           const cached = this.current;
           this.service?.stop();
-          void this.dispose().catch((error: unknown) => this.report(error));
-          this.emit({ ...cached, phase: "reconnecting", hasLease: false, error: "PLAYBACK_CONNECTION_FAILED" });
-        } else if (!previous) {
+          void this.dispose().catch((error: unknown) => this.report(error, "network_lost_dispose"));
+          this.lastErrorCode = "PLAYBACK_CONNECTION_FAILED";
+          this.emit(
+            {
+              ...cached,
+              phase: "reconnecting",
+              hasLease: false,
+              error: "PLAYBACK_CONNECTION_FAILED",
+              lastErrorCode: "PLAYBACK_CONNECTION_FAILED",
+            },
+            "network_lost",
+          );
+        } else if (!previous || this.current.phase === "reconnecting" || this.current.phase === "error") {
           this.retryAttempt = 0;
+          this.cancel("retryTimer");
+          if (this.current.phase === "reconnecting" || this.current.phase === "error") {
+            recordPlaybackDiag({
+              reason: "network_regained_resync",
+              severity: "info",
+              from: this.current.phase,
+              to: "connecting",
+              channelState: this.channelState,
+            });
+          }
           this.deferConnect();
-          this.scheduleRetry();
         }
       }),
       this.env.onForeground((foreground) => {
+        const previous = this.foreground;
         this.foreground = foreground;
-        if (foreground) this.deferConnect();
-        else if (!this.activeInBackground()) void this.suspend().catch((error: unknown) => this.report(error));
+        if (foreground) {
+          this.retryAttempt = 0;
+          this.cancel("retryTimer");
+          if (!previous || this.current.phase !== "connected") {
+            recordPlaybackDiag({
+              reason: "foreground_resync",
+              severity: "info",
+              from: this.current.phase,
+              channelState: this.channelState,
+            });
+          }
+          this.deferConnect();
+        } else if (!this.activeInBackground()) {
+          void this.suspend().catch((error: unknown) => this.report(error, "background_suspend_error"));
+        }
       }),
     ];
     this.deferConnect();
     return () => { void this.stop().catch((error: unknown) => console.error("[Gaan] Playback teardown failed:", error)); };
   }
 
-  retry = (): Promise<void> => { this.cancel("authTimer"); return this.connect(); };
+  retry = async (): Promise<void> => {
+    this.cancel("authTimer");
+    this.cancel("retryTimer");
+    this.retryAttempt = 0;
+    if (this.blockedSession === this.sessionKey && this.blockedSession !== null) {
+      if (this.blockedError === "PLAYBACK_DEVICE_REVOKED") {
+        throw new Error(this.blockedError);
+      }
+      this.blockedSession = null;
+      this.blockedError = null;
+      this.instanceId = this.env.uuid();
+    }
+    if (!this.networkAvailable) {
+      const err = new Error("PLAYBACK_CONNECTION_FAILED");
+      this.report(err, "manual_retry_offline");
+      throw err;
+    }
+    if (this.lastErrorCode === "PLAYBACK_SESSION_EXPIRED" || this.lastErrorCode === "PLAYBACK_AUTH_REQUIRED") {
+      this.forceSessionRefresh = true;
+    }
+    await this.connect();
+    if (this.current.phase !== "connected") {
+      throw new Error(this.current.error ?? this.lastErrorCode ?? "PLAYBACK_CONNECTION_FAILED");
+    }
+  };
 
   transfer = (deviceId: string): Promise<PlaybackResponse> => this.run(() => this.requireService().transfer(deviceId));
   claim(snapshot?: PlaybackSnapshot): Promise<PlaybackResponse> { return this.run(() => this.requireService().claim(snapshot)); }
@@ -189,13 +278,23 @@ export class MobilePlaybackCoordinator {
     this.emit({ ...signedOut(), phase: "error", error: this.blockedError });
   }
 
-  async stop(): Promise<void> {
-    this.running = false;
-    this.generation += 1;
-    this.off.forEach((off) => off()); this.off = [];
-    this.cancel("authTimer"); this.cancel("heartbeat"); this.cancel("retryTimer");
-    await this.dispose();
-    this.emit(signedOut());
+  stop(): Promise<void> {
+    if (this.stopTask) return this.stopTask;
+    this.stopTask = (async () => {
+      this.running = false;
+      this.generation += 1;
+      this.pendingTokenRefresh = false;
+      this.forceSessionRefresh = false;
+      this.off.forEach((off) => off()); this.off = [];
+      this.cancel("authTimer"); this.cancel("heartbeat"); this.cancel("retryTimer");
+      await this.dispose();
+      this.lastErrorCode = null;
+      this.lastHeartbeatMs = null;
+      this.channelState = "idle";
+      this.retryAttempt = 0;
+      this.emit(signedOut(), "coordinator_stopped");
+    })();
+    return this.stopTask;
   }
 
   private requireService(): PlaybackSyncService {
@@ -205,7 +304,7 @@ export class MobilePlaybackCoordinator {
 
   private async run<T>(operation: () => Promise<T>): Promise<T> {
     try { return await operation(); }
-    catch (error) { this.report(error); throw error; }
+    catch (error) { this.report(error, "operation_failed"); throw error; }
   }
 
   private deferConnect(): void {
@@ -213,13 +312,24 @@ export class MobilePlaybackCoordinator {
     // Auth callbacks run under Supabase's lock; defer all nested Auth operations.
     this.authTimer = this.time.schedule(() => {
       this.authTimer = null;
-      void this.connect().catch((error: unknown) => this.report(error));
+      void this.connect().catch((error: unknown) => this.report(error, "deferred_connect_failed"));
     }, 0);
   }
 
   private connect(): Promise<void> {
     if (this.connecting) return this.connecting;
-    const task = this.connectNow().catch((error: unknown) => { this.report(error); throw error; });
+    const task = this.connectNow()
+      .then(() => {
+        if (this.pendingTokenRefresh && this.running) {
+          this.pendingTokenRefresh = false;
+          this.deferConnect();
+        }
+      })
+      .catch((error: unknown) => {
+        this.pendingTokenRefresh = false;
+        this.report(error, "connect_failed");
+        throw error;
+      });
     this.connecting = task;
     void task.then(() => { if (this.connecting === task) this.connecting = null; },
       () => { if (this.connecting === task) this.connecting = null; });
@@ -228,16 +338,38 @@ export class MobilePlaybackCoordinator {
 
   private async connectNow(): Promise<void> {
     if (!this.running) return;
+    const gate = this.preconnectGate;
+    this.preconnectGate = null;
+    if (gate) await gate.catch(() => undefined);
+    if (!this.running) return;
     this.cancel("retryTimer"); this.cancel("heartbeat");
     const userId = this.env.userId();
-    if (!userId) { await this.dispose(); this.emit(signedOut()); return; }
-    if (!this.networkAvailable) return;
-    if (!this.networkAvailable || !this.foreground && !this.activeInBackground()) return;
+    if (!userId) {
+      await this.dispose();
+      this.lastErrorCode = null;
+      this.lastHeartbeatMs = null;
+      this.retryAttempt = 0;
+      this.emit(signedOut(), "signed_out");
+      return;
+    }
+    if (!this.networkAvailable || (!this.foreground && !this.activeInBackground())) return;
     const generation = this.generation;
     this.authenticating = true;
     let auth: PlaybackAuthSession;
-    try { auth = await this.env.session(false); }
-    finally { this.authenticating = false; }
+    try {
+      try {
+        auth = await this.env.session(this.forceSessionRefresh);
+      } catch (sessionError) {
+        if (!this.forceSessionRefresh && messageOf(sessionError) === "PLAYBACK_SESSION_EXPIRED") {
+          auth = await this.env.session(true);
+        } else {
+          throw sessionError;
+        }
+      }
+      this.forceSessionRefresh = false;
+    } finally {
+      this.authenticating = false;
+    }
     if (!this.running || generation !== this.generation || userId !== this.env.userId()) throw new Error("PLAYBACK_SESSION_CHANGED");
     if (!this.foreground && !this.activeInBackground()) return;
     if (auth.userId !== userId) throw new Error("PLAYBACK_SESSION_CHANGED");
@@ -254,8 +386,13 @@ export class MobilePlaybackCoordinator {
     if (!this.instanceId) this.instanceId = this.env.uuid();
     if (!this.service || !this.transport) {
       this.transport = this.env.transport({ userId, deviceId: this.identity.deviceId, instanceId: this.instanceId });
+      this.channelState = this.transport.getChannelState?.() ?? "idle";
+      this.channelOff = this.transport.onChannelState?.((channelState) => {
+        this.channelState = channelState;
+        this.emit({ ...this.current, channelState });
+      }) ?? null;
       this.service = new PlaybackSyncService(this.transport, this.audio, this.time);
-      this.serviceOff = this.service.subscribe((state) => this.emit(state));
+      this.serviceOff = this.service.subscribe((state) => this.handleServiceState(state));
       this.receiptOff = this.service.onReceipt((receipt) => { for (const listener of this.receiptListeners) listener(receipt); });
     }
     const service = this.service;
@@ -301,10 +438,12 @@ export class MobilePlaybackCoordinator {
       const service = this.service;
       if (!service) return;
       void service.request("heartbeat").then(async (response) => {
+        this.lastHeartbeatMs = Date.now();
+        this.emit({ ...this.current, lastHeartbeatMs: this.lastHeartbeatMs });
         const local = response.devices.find((device) => device.deviceId === this.identity?.deviceId);
         if (local && !local.online) await this.connect();
         else { await this.syncTopic(); this.scheduleHeartbeat(); }
-      }).catch((error: unknown) => this.report(error));
+      }).catch((error: unknown) => this.report(error, "heartbeat_failed"));
     }, 5000);
   }
 
@@ -317,7 +456,7 @@ export class MobilePlaybackCoordinator {
     this.generation += 1;
     this.cancel("heartbeat"); this.cancel("retryTimer");
     await this.dispose();
-    this.emit(signedOut());
+    this.emit(signedOut(), "background_suspend");
   }
 
   private async dispose(): Promise<void> {
@@ -326,40 +465,107 @@ export class MobilePlaybackCoordinator {
     this.service = null; this.transport = null; this.topic = null;
     this.serviceOff?.(); this.serviceOff = null;
     this.receiptOff?.(); this.receiptOff = null;
+    this.channelOff?.(); this.channelOff = null;
     if (service?.getState().deviceId) {
       try { await service.disconnect(); }
       catch (error) { service.stop(); console.warn("[Gaan] Playback disconnect failed:", messageOf(error)); }
     }
-    if (transport) await transport.close();
+    if (transport) {
+      await transport.close();
+      this.channelState = transport.getChannelState?.() ?? "closed";
+    }
   }
 
-  private emit(state: PlaybackLocalState): void {
-    this.current = state;
-    for (const listener of this.listeners) listener(state);
-    if (state.phase === "reconnecting") this.scheduleRetry();
+  private handleServiceState(state: PlaybackLocalState): void {
+    if (state.phase === "error" || state.phase === "reconnecting") {
+      this.cancel("heartbeat");
+      const code = state.error ?? this.lastErrorCode ?? "PLAYBACK_CONNECTION_FAILED";
+      this.lastErrorCode = code;
+      if (code === "PLAYBACK_SESSION_EXPIRED" || code === "PLAYBACK_AUTH_REQUIRED") {
+        this.forceSessionRefresh = true;
+      }
+      if (terminal.has(code)) {
+        this.blockedSession = this.sessionKey;
+        this.blockedError = code;
+        this.cancel("retryTimer");
+        this.serviceOff?.();
+        this.serviceOff = null;
+        this.service?.stop();
+        this.emit({ ...signedOut(), phase: "error", error: code, lastErrorCode: code }, "service_state");
+        return;
+      }
+      this.emit(state, "service_state");
+      this.scheduleRetry();
+      return;
+    }
+    this.emit(state);
   }
 
-  private report(error: unknown): void {
+  private emit(state: PlaybackLocalState, reason?: string): void {
+    const previousPhase = this.current.phase;
+    if (state.error) this.lastErrorCode = state.error;
+    const nextChannelState = state.channelState ?? this.transport?.getChannelState?.() ?? this.channelState;
+    this.channelState = nextChannelState;
+    const next: PlaybackLocalState = {
+      ...state,
+      lastErrorCode: state.phase === "signed-out" && state.error === null ? state.lastErrorCode ?? null : this.lastErrorCode,
+      lastHeartbeatMs: this.lastHeartbeatMs,
+      channelState: nextChannelState,
+      retryAttempt: this.retryAttempt,
+    };
+    this.current = next;
+    if (next.phase !== previousPhase && (next.phase === "error" || next.phase === "reconnecting")) {
+      logPlaybackTransition({
+        reason: reason ?? `phase_${next.phase}`,
+        from: previousPhase,
+        to: next.phase,
+        errorCode: next.error ?? next.lastErrorCode,
+        channelState: next.channelState,
+        attempt: this.retryAttempt,
+      });
+    }
+    for (const listener of this.listeners) listener(next);
+    if (next.phase === "reconnecting") this.scheduleRetry();
+  }
+
+  private report(error: unknown, reason = "coordinator_error"): void {
     const code = messageOf(error);
     if (!this.running || code === "PLAYBACK_SESSION_CHANGED") return;
     this.cancel("heartbeat");
+    this.lastErrorCode = code;
+    if (code === "PLAYBACK_SESSION_EXPIRED" || code === "PLAYBACK_AUTH_REQUIRED") {
+      this.forceSessionRefresh = true;
+    }
     this.transport?.invalidate(code);
     if (terminal.has(code)) {
       this.blockedSession = this.sessionKey; this.blockedError = code;
       this.cancel("retryTimer");
+      this.serviceOff?.();
+      this.serviceOff = null;
       this.service?.stop();
+      this.emit({ ...signedOut(), phase: "error", error: code, lastErrorCode: code }, reason);
+      return;
     }
-    this.emit({ ...this.current, hasLease: false, phase: code === "PLAYBACK_CONNECTION_FAILED" ? "reconnecting" : "error", error: code });
-    if (code === "PLAYBACK_CONNECTION_FAILED") this.scheduleRetry();
+    this.emit(
+      {
+        ...this.current,
+        hasLease: false,
+        phase: code === "PLAYBACK_CONNECTION_FAILED" ? "reconnecting" : "error",
+        error: code,
+        lastErrorCode: code,
+      },
+      reason,
+    );
+    this.scheduleRetry();
   }
 
   private scheduleRetry(): void {
-    if (!this.running || !this.networkAvailable || this.retryTimer || !this.env.userId() || (!this.foreground && !this.activeInBackground()) || this.blockedSession === this.sessionKey && this.blockedSession !== null) return;
+    if (!this.running || !this.networkAvailable || this.retryTimer || !this.env.userId() || (!this.foreground && !this.activeInBackground()) || (this.blockedSession === this.sessionKey && this.blockedSession !== null)) return;
     const delay = Math.min(1000 * 2 ** this.retryAttempt, 30000) * (1 + Math.random() * 0.2);
     this.retryAttempt = Math.min(this.retryAttempt + 1, 5);
     this.retryTimer = this.time.schedule(() => {
       this.retryTimer = null;
-      void this.connect().catch((error: unknown) => this.report(error));
+      void this.connect().catch((error: unknown) => this.report(error, "retry_connect_failed"));
     }, delay);
   }
 

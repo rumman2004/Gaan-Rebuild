@@ -1,3 +1,4 @@
+import { recordPlaybackDiag } from "./diagnostics";
 import { isNewerSequence, positionAt } from "./math";
 import { PLAYBACK_AUDIO_STOP_TIMEOUT_MS } from "./types";
 import type {
@@ -110,9 +111,20 @@ export class PlaybackSyncService {
   private async fail(error: unknown, generation: number): Promise<void> {
     if (generation !== this.generation) return;
     let code = playbackError(error);
+    recordPlaybackDiag({
+      reason: "service_failure",
+      severity: code === "PLAYBACK_CONNECTION_FAILED" ? "warn" : "error",
+      from: this.current.phase,
+      to: code === "PLAYBACK_CONNECTION_FAILED" ? "reconnecting" : "error",
+      errorCode: code,
+    });
     try { await this.silence(); } catch (stopError) { code = playbackError(stopError); }
     if (generation !== this.generation) return;
-    this.emit({ phase: code === "PLAYBACK_CONNECTION_FAILED" ? "reconnecting" : "error", error: code });
+    this.emit({
+      phase: code === "PLAYBACK_CONNECTION_FAILED" ? "reconnecting" : "error",
+      error: code,
+      lastErrorCode: code,
+    });
   }
 
   async start(deviceId: string, instanceId: string, name: string, platform: string, appVersion: string): Promise<void> {
@@ -221,7 +233,11 @@ export class PlaybackSyncService {
       this.emitReceipt(event.payload);
     }
     if (event.event === "connection" && event.payload.phase !== "connected") {
-      this.emit({ phase: event.payload.phase, error: event.payload.error });
+      this.emit({
+        phase: event.payload.phase,
+        error: event.payload.error,
+        lastErrorCode: event.payload.error ?? this.current.lastErrorCode ?? null,
+      });
       void this.fail(new Error(event.payload.error ?? "PLAYBACK_CONNECTION_FAILED"), generation);
       return;
     }
@@ -285,7 +301,7 @@ export class PlaybackSyncService {
         }
       }
       let state = response.state;
-      this.emit({ state, devices: response.devices, phase: "connected", error: this.current.error });
+      this.emit({ state, devices: response.devices, phase: "connected", error: null });
       if (!this.isLocal(state) && !lostOwner) await this.silence();
       else if (this.silenceTask) await this.silenceTask;
       this.valid(generation);
