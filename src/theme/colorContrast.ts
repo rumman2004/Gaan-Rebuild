@@ -115,12 +115,16 @@ export function computeDynamicColors(
     ? intensity === "low"
       ? 0.2
       : 0.34
+    : !coverWash
+    ? 0
     : intensity === "low"
-    ? 0.14
-    : 0.24;
+    ? 0.1
+    : 0.18;
   const washAlphaMid = washAlphaTop * 0.42;
 
-  const subtleTintRgb = mixRgb(theme.surfaceRgb, rawWash, theme.isDark ? 0.22 : 0.12);
+  const subtleTintRgb = !theme.isDark && !coverWash
+    ? theme.surfaceRgb
+    : mixRgb(theme.surfaceRgb, rawWash, theme.isDark ? 0.22 : 0.1);
 
   return {
     accent: rgbToHex(accessibleAccentRgb),

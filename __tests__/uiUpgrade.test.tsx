@@ -79,6 +79,12 @@ describe("UI Upgrade: Dynamic Theme, Hero Gallery, Sections & Floating Chrome", 
     const lightAdjusted = computeDynamicColors({ r: 245, g: 242, b: 235 }, { r: 230, g: 230, b: 240 }, THEMES.light, "medium");
     const lightRgb = hexToRgb(lightAdjusted.accent)!;
     expect(contrastRatio(lightRgb, THEMES.light.surfaceRgb)).toBeGreaterThanOrEqual(4.49);
+
+    // Light theme stays bright white/near-white and avoids gray wash cast when no cover wash is active
+    expect(THEMES.light.baseRgb.r).toBeGreaterThanOrEqual(248);
+    expect(THEMES.light.panelRgb.r).toBeGreaterThanOrEqual(242);
+    const neutralLight = computeDynamicColors(null, null, THEMES.light, "medium");
+    expect(neutralLight.washTop).toContain(", 0)");
   });
 
   test("HeroSection supports accordion and carousel variants, empty/error states, and playing items", async () => {

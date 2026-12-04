@@ -1048,7 +1048,7 @@ function LyricsPane() {
 const THEME_OPTIONS: { id: ThemeMode; label: string; note: string; bg: string; accent: string }[] = [
   { id: "system", label: THEME_LABELS.system, note: "Match OS appearance",         bg: "#18181B", accent: "#F2F2F7" },
   { id: "dark",   label: THEME_LABELS.dark,   note: "Deep obsidian dark",          bg: "#09090B", accent: "#FFFFFF" },
-  { id: "light",  label: THEME_LABELS.light,  note: "Clean neutral light",         bg: "#F2F2F7", accent: "#18181B" },
+  { id: "light",  label: THEME_LABELS.light,  note: "Clean neutral light",         bg: "#FFFFFF", accent: "#18181B" },
   { id: "olive",  label: THEME_LABELS.olive,  note: "Olive green & beige cream",   bg: "#161F17", accent: "#FFF3D5" },
   { id: "pookie", label: THEME_LABELS.pookie, note: "Grapefruit, vanilla & rose",  bg: "#210A11", accent: "#DA6C81" },
 ];
