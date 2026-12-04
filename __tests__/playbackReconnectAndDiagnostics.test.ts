@@ -311,7 +311,7 @@ describe("playback sync identity, reconnect, diagnostics, and failure recovery",
       onNetwork: (cb) => { onNetworkCb = cb; return () => {}; },
       transport: () => transport,
       platform: "android",
-      appVersion: "1.30",
+      appVersion: "1.31",
     };
 
     const coordinator = new MobilePlaybackCoordinator(audioAdapter(), testClock, env);
@@ -431,7 +431,7 @@ describe("playback sync identity, reconnect, diagnostics, and failure recovery",
       onNetwork: () => () => {},
       transport: () => transport,
       platform: "ios",
-      appVersion: "1.30",
+      appVersion: "1.31",
     };
 
     const coordinator = new MobilePlaybackCoordinator(audioAdapter(), testClock, env);
@@ -501,7 +501,7 @@ describe("playback sync identity, reconnect, diagnostics, and failure recovery",
         return t;
       },
       platform: "android",
-      appVersion: "1.30",
+      appVersion: "1.31",
     });
 
     const c1 = new MobilePlaybackCoordinator(createPlaybackAudioAdapter(), testClock, makeEnv("c1", t1));

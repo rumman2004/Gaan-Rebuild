@@ -81,7 +81,7 @@ const environment: PlaybackEnvironment = {
   onNetwork: (listener) => NetInfo.addEventListener((state) => listener(state.isConnected !== false && state.isInternetReachable !== false)),
   transport: (identity) => new SupabasePlaybackTransport(identity),
   platform: Platform.OS,
-  appVersion: pkg.version || Application.nativeApplicationVersion || "1.30",
+  appVersion: pkg.version || Application.nativeApplicationVersion || "1.31",
 };
 
 const terminal = new Set([

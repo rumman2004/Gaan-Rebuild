@@ -63,7 +63,7 @@ The five fencing fixes have offline regression coverage, but real-device verific
 
 ---
 
-## Status Report (`7f60fcf..HEAD` / Mobile `wip/native-fencing`, v1.30)
+## Status Report (`7f60fcf..HEAD` / Mobile `wip/native-fencing`, v1.31)
 
 ### 1. CURRENT STATE
 - **Desktop (`D:\Rumman Ahmed\Projects\depolyed\gaan desktop`)**: branch `main`, HEAD `ec6dc4fe59768cbd29bbb367cfbab032254c3e5d`, working tree clean (no modified tracked files; untracked/ignored paths only: `.env`, `.test-build/`, `dist-electron/`, `dist/`, `node_modules/`, `release/`, `website/dist/`, `website/node_modules/`).

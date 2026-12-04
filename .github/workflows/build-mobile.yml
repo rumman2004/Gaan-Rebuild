@@ -36,7 +36,7 @@ on:
           - android
           - ios
       tag:
-        description: "Optional GitHub Release tag to attach artifacts to (e.g. v1.30). Empty = Actions artifacts only."
+        description: "Optional GitHub Release tag to attach artifacts to (e.g. v1.31). Empty = Actions artifacts only."
         type: string
         required: false
         default: ""

@@ -28,7 +28,7 @@ export function newerVersion(tag: string, current: string): string | null {
   return null;
 }
 
-const currentVersion = pkg.version || Constants.expoConfig?.version || "1.30";
+const currentVersion = pkg.version || Constants.expoConfig?.version || "1.31";
 
 interface UpdatesStore {
   state: UpdateState;
