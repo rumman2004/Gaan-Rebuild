@@ -95,7 +95,12 @@ import {
 } from "../store/settings";
 import { useSession, shownName } from "../store/session";
 import { useLibrary } from "../store/library";
-import { onlinePlaybackDeviceCount, playbackStatusSummary, usePlaybackPresence } from "../store/playback";
+import {
+  formatPlaybackHeartbeatTime,
+  onlinePlaybackDeviceCount,
+  playbackSyncStateLabel,
+  usePlaybackPresence,
+} from "../store/playback";
 import { useSpotify, connectSpotifyFlow } from "../store/spotify";
 import { useUI } from "../store/ui";
 import {
@@ -233,6 +238,7 @@ function SettingRow({
   icon: Icon,
   title,
   note,
+  noteLines = 2,
   onPress,
   right,
   danger,
@@ -241,6 +247,7 @@ function SettingRow({
   icon: Glyph;
   title: string;
   note?: string;
+  noteLines?: number;
   onPress?: () => void;
   right?: React.ReactNode;
   danger?: boolean;
@@ -265,7 +272,7 @@ function SettingRow({
       </View>
       <View style={s.rowText}>
         <Text style={[s.rowTitle, { color: textColor }]} numberOfLines={1}>{title}</Text>
-        {note ? <Text style={[s.rowNote, { color: theme.inkDim }]} numberOfLines={2}>{note}</Text> : null}
+        {note ? <Text style={[s.rowNote, { color: theme.inkDim }]} numberOfLines={noteLines}>{note}</Text> : null}
       </View>
       {right ? <View style={s.rowRight}>{right}</View> : null}
       {onPress && !right ? <ChevronRight size={15} color={theme.inkGhost} /> : null}
@@ -642,6 +649,7 @@ const MATCH_LANGUAGE_LABEL: Record<MatchLanguage | "", string> = {
 };
 
 function AccountPane() {
+  const theme = useTheme();
   const session = useSession();
   const playback = usePlaybackPresence();
   const onlineDevices = onlinePlaybackDeviceCount(playback);
@@ -762,18 +770,35 @@ function AccountPane() {
           />
           <SettingRow
             icon={Wifi}
-            title="Playback sync status"
-            note={
+            title="Sync status"
+            noteLines={4}
+            note={[
               playback.phase === "connected"
-                ? `Connected · ${onlineDevices} online device${onlineDevices === 1 ? "" : "s"}`
-                : playback.phase === "connecting"
-                ? "Connecting playback sync…"
-                : playbackStatusSummary(playback) ?? "Disconnected"
-            }
-            onPress={
-              playback.phase === "connected" || playback.error === "PLAYBACK_DEVICE_REVOKED" || busy
-                ? undefined
-                : () => void run(() => retryPlaybackConnection(), "Reconnected playback sync")
+                ? `${playbackSyncStateLabel(playback)} · ${onlineDevices} online device${onlineDevices === 1 ? "" : "s"}`
+                : playbackSyncStateLabel(playback),
+              `Last error: ${playback.lastErrorCode ?? playback.error ?? "None"}`,
+              `Last heartbeat: ${formatPlaybackHeartbeatTime(playback.lastHeartbeatMs)}`,
+              `Channel: ${playback.channelState ?? "idle"}`,
+            ].join("\n")}
+            right={
+              playback.error !== "PLAYBACK_DEVICE_REVOKED" ? (
+                <Pressable
+                  onPress={() => void run(() => retryPlaybackConnection(), "Reconnected playback sync")}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel="Retry"
+                  style={[
+                    s.idBtn,
+                    {
+                      backgroundColor: theme.panel,
+                      borderColor: theme.hairlineColor,
+                      opacity: busy ? 0.5 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={[s.idBtnLabel, { color: theme.inkHi }]}>Retry</Text>
+                </Pressable>
+              ) : undefined
             }
           />
           <SettingRow

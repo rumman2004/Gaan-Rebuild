@@ -15,6 +15,10 @@ const initialState: PlaybackStore = {
   state: null,
   hasLease: false,
   error: null,
+  lastErrorCode: null,
+  lastHeartbeatMs: null,
+  channelState: "idle",
+  retryAttempt: 0,
   deviceName: null,
 };
 
@@ -91,6 +95,34 @@ export function isPlaybackDisconnected(local: PlaybackLocalState, accountMode: b
   if (!accountMode) return false;
   if (isPlaybackBackendUnavailable(local)) return false;
   return local.phase === "reconnecting" || local.phase === "error";
+}
+
+export function playbackSyncStateLabel(local: PlaybackLocalState): string {
+  switch (local.phase) {
+    case "connected":
+      return "Connected";
+    case "reconnecting":
+      return "Reconnecting";
+    case "connecting":
+      return "Connecting";
+    case "error":
+      return "Failed";
+    case "signed-out":
+      return "Signed out";
+  }
+}
+
+export function formatPlaybackHeartbeatTime(ms: number | null | undefined): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return "Never";
+  try {
+    return new Date(ms).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  } catch {
+    return new Date(ms).toISOString();
+  }
 }
 
 export function playbackStatusSummary(local: PlaybackLocalState): string | null {
