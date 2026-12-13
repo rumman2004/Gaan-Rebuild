@@ -127,12 +127,60 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 const INNERTUBE_BOOTSTRAP_TIMEOUT_MS = 12_000;
 const INNERTUBE_PLAYER_TIMEOUT_MS = 15_000;
+const INNERTUBE_FETCH_TIMEOUT_MS = 10_000;
 const PO_TOKEN_TIMEOUT_MS = 15_000;
-const BASIC_INFO_TIMEOUT_MS = 7_000;
+const BASIC_INFO_TIMEOUT_MS = 6_000;
 const PICK_AUDIO_TIMEOUT_MS = 5_000;
 const PROBE_TIMEOUT_MS = 5_000;
 const PIPED_TIMEOUT_MS = 6_000;
-const RESOLVE_BUDGET_MS = 35_000;
+const RESOLVE_BUDGET_MS = 45_000;
+
+async function innertubeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const url =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : (input as Request).url;
+  const headerMap: Record<string, string> = {};
+  const collectHeaders = (h?: HeadersInit): void => {
+    if (!h) return;
+    if (Array.isArray(h)) {
+      for (const [k, v] of h) headerMap[k] = v;
+    } else if (typeof (h as Headers).forEach === "function") {
+      (h as Headers).forEach((v, k) => {
+        headerMap[k] = v;
+      });
+    } else {
+      for (const [k, v] of Object.entries(h)) {
+        if (v !== undefined) headerMap[k] = String(v);
+      }
+    }
+  };
+  if (typeof input !== "string" && !(input instanceof URL)) {
+    collectHeaders((input as Request).headers);
+  }
+  collectHeaders(init?.headers);
+  const method =
+    init?.method ??
+    (typeof input !== "string" && !(input instanceof URL) ? (input as Request).method : undefined);
+  const body =
+    init?.body ??
+    (typeof input !== "string" && !(input instanceof URL) ? (input as any)._bodyInit : undefined);
+  const ctrl = init?.signal ? null : new AbortController();
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), INNERTUBE_FETCH_TIMEOUT_MS) : null;
+  try {
+    return await fetch(url, {
+      method: method ?? "GET",
+      headers: headerMap,
+      ...(body !== undefined ? { body } : {}),
+      ...(init?.redirect ? { redirect: init.redirect } : {}),
+      signal: init?.signal ?? ctrl!.signal,
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -169,6 +217,7 @@ async function createBrowseSession(): Promise<any> {
       enable_session_cache: false,
       location: market.country,
       lang: displayLanguage(),
+      fetch: innertubeFetch as any,
     }),
     INNERTUBE_BOOTSTRAP_TIMEOUT_MS,
     "Innertube browse init"
@@ -224,6 +273,7 @@ async function createSession(): Promise<any> {
         po_token: poToken,
         location: market.country,
         lang: displayLanguage(),
+        fetch: innertubeFetch as any,
       }),
       INNERTUBE_PLAYER_TIMEOUT_MS,
       "Innertube player init"
@@ -1282,15 +1332,17 @@ export function resolveStream(
   const pin = resolveCache.get(key)?.value;
   const run = (async (): Promise<ResolvedStream> => {
     let lastErr: unknown = null;
-    const deadline = Date.now() + RESOLVE_BUDGET_MS;
+    let clientDeadline = 0;
 
     // Two rounds: the second one runs on a freshly built session (new PO token).
     for (let round = 0; round < 2; round++) {
-      if (round > 0 && Date.now() >= deadline) break;
+      if (round > 0 && clientDeadline > 0 && Date.now() >= clientDeadline) break;
       const yt = await getYT();
+      if (clientDeadline === 0) clientDeadline = Date.now() + RESOLVE_BUDGET_MS;
       const poToken: string | undefined = (yt as any).__poToken;
       for (let i = 0; i < STREAM_CLIENTS.length; i++) {
-        if (i > 0 && Date.now() >= deadline) break;
+        // Always allow round 0 to try every fallback client at least once.
+        if (round > 0 && i > 0 && Date.now() >= clientDeadline) break;
         const idx = (preferredClientIdx + i) % STREAM_CLIENTS.length;
         const client = STREAM_CLIENTS[idx];
         try {
@@ -1336,7 +1388,7 @@ export function resolveStream(
           );
         }
       }
-      if (round === 0 && Date.now() < deadline) {
+      if (round === 0 && Date.now() < clientDeadline) {
         console.warn(
           "[GAAN] all clients failed, rebuilding session with a fresh PO token:",
           lastErr instanceof Error ? lastErr.message : lastErr

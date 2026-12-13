@@ -207,8 +207,8 @@ describe("independent per-device playback (no playback sync)", () => {
       resetMusicSessionForTests();
       jest.useFakeTimers();
       const pending = resolveStream("vid-stall-1", true);
-      // Advance past BASIC_INFO_TIMEOUT_MS (7000ms) so VISIONOS stall yields to IOS
-      await jest.advanceTimersByTimeAsync(7_500);
+      // Advance past BASIC_INFO_TIMEOUT_MS (6000ms) so VISIONOS stall yields to IOS
+      await jest.advanceTimersByTimeAsync(6_500);
       const stream = await pending;
       expect(stream.url).toBe("https://cdn.example.com/audio.m4a");
       expect(mockBasicInfo).toHaveBeenCalledWith("vid-stall-1", expect.objectContaining({ client: "VISIONOS" }));
@@ -445,6 +445,76 @@ describe("independent per-device playback (no playback sync)", () => {
       poTokenSvc.invalidatePoToken();
       if (fetchDescriptor) Object.defineProperty(globalThis, "fetch", fetchDescriptor);
       else Reflect.deleteProperty(globalThis, "fetch");
+    }
+  });
+
+  test("resolveStream tries fallback clients even when session setup took > 39s", async () => {
+    const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    const poSpy = jest.spyOn(poTokenSvc, "getPoToken").mockImplementation(
+      () => new Promise<string>((resolve) => setTimeout(() => resolve("po-late"), 14_000))
+    );
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => undefined);
+    const tried: string[] = [];
+
+    const mockBasicInfo = jest.fn(async (_id: string, opts: { client?: string }) => {
+      tried.push(String(opts?.client));
+      if (opts?.client === "VISIONOS" || opts?.client === "IOS") {
+        throw new Error(`${opts.client} timed out`);
+      }
+      return {
+        playability_status: { status: "OK" },
+        streaming_data: {
+          adaptive_formats: [
+            {
+              itag: 140,
+              has_audio: true,
+              has_video: false,
+              bitrate: 128000,
+              mime_type: 'audio/mp4; codecs="mp4a.40.2"',
+              url: "https://cdn.example.com/fallback-after-slow-init.m4a",
+            },
+          ],
+        },
+      };
+    });
+
+    const createSpy = jest.spyOn(Innertube, "create").mockImplementation((async (opts?: { retrieve_player?: boolean }) => {
+      await new Promise((r) => setTimeout(r, opts?.retrieve_player ? 14_000 : 11_000));
+      return {
+        session: { context: { client: { visitorData: "vd-slow", gl: "IN", hl: "en" } } },
+        getBasicInfo: mockBasicInfo,
+      };
+    }) as never);
+
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      writable: true,
+      value: jest.fn(async () => ({
+        ok: true,
+        status: 206,
+        arrayBuffer: async () => new ArrayBuffer(32),
+      })),
+    });
+
+    try {
+      resetMusicSessionForTests();
+      jest.useFakeTimers();
+      const pending = resolveStream("vid-slow-init-1", true);
+      await jest.advanceTimersByTimeAsync(45_000);
+      const stream = await pending;
+      expect(stream.url).toBe("https://cdn.example.com/fallback-after-slow-init.m4a");
+      expect(tried).toContain("ANDROID_VR");
+      expect(tried.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      jest.useRealTimers();
+      resetMusicSessionForTests();
+      if (fetchDescriptor) Object.defineProperty(globalThis, "fetch", fetchDescriptor);
+      else Reflect.deleteProperty(globalThis, "fetch");
+      createSpy.mockRestore();
+      poSpy.mockRestore();
+      warnSpy.mockRestore();
+      logSpy.mockRestore();
     }
   });
 });
