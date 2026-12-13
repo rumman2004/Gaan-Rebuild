@@ -1,12 +1,12 @@
 # Live Verification Runbook
 
-> **Execution Status**: **NOT YET RUN** — run manually against live Supabase project `gaan-desktop` (`hbzwisaftgjkcnnknhou`) after applying migrations `0010` (and later `0011` once both updated builds are installed).
+> **Execution Status**: **NOT YET RUN** — migration `0010-profile-avatars.sql` was reported applied on `2026-12-13`; run the live checks below against Supabase project `gaan-desktop` (`hbzwisaftgjkcnnknhou`) once updated builds are available, and apply `0011` only after both updated builds are installed.
 
 ## Migration Order
 
-1. **First (now, safe with both old and new clients)**: Apply `supabase/migrations/0010-profile-avatars.sql` (in `gaan desktop`) in Supabase SQL Editor or CLI.
-2. **Release & install updated builds** of `gaan desktop` and `Gaan IOS` on test devices.
-3. **After updated builds are installed everywhere**: Take an encrypted DB snapshot, optionally run the pre-drop export queries documented at the top of `0011`, and apply `supabase/migrations/0011-remove-playback-sync.sql`. Run the post-drop verification queries at the bottom of `0011`.
+1. **First (done `2026-12-13`, operator-reported)**: `supabase/migrations/0010-profile-avatars.sql` (in `gaan desktop`) applied in Supabase.
+2. **Release & install updated builds** of `gaan desktop` and `Gaan IOS` on test devices, and complete checks 1–9 below.
+3. **After updated builds are installed everywhere**: Take an encrypted DB snapshot, optionally run the pre-drop export queries documented at the top of `0011`, and apply `supabase/migrations/0011-remove-playback-sync.sql`. Run the post-drop verification queries at the bottom of `0011` (check 10).
 
 ## Live Checks & Pass/Fail Checklist
 

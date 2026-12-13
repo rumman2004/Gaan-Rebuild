@@ -8,7 +8,7 @@
 
 | Migration | Path (in `gaan desktop`) | Mode | Status |
 |---|---|---|---|
-| `0010-profile-avatars.sql` | `supabase/migrations/0010-profile-avatars.sql` | Additive only (safe before updated clients ship) | **Written; NOT YET APPLIED** (`Ready to apply 0010`) |
+| `0010-profile-avatars.sql` | `supabase/migrations/0010-profile-avatars.sql` | Additive only (safe before updated clients ship) | **Applied `2026-12-13` (operator-reported; live DB not queried by agent)** |
 | `0011-remove-playback-sync.sql` | `supabase/migrations/0011-remove-playback-sync.sql` | Destructive teardown (transactional, `RESTRICT` only) | **Written; NOT YET APPLIED** (`Ready to apply 0011 once the new builds are installed`) |
 
 Historical rollback scripts preserved in `gaan desktop/supabase/archive/`:
