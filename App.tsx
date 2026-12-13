@@ -59,7 +59,7 @@ import {
   handleIncomingFileUris,
   isIncomingAudioLink,
 } from "./src/services/localLibrary";
-import { finishGoogleSignIn } from "./src/services/auth";
+import { handleGoogleCallbackUrl, isGoogleOAuthCallbackUrl } from "./src/services/auth";
 import { verifySupabaseProject } from "./src/utils/config";
 
 /* Keep the native splash on screen until we explicitly hide it */
@@ -87,11 +87,10 @@ function useDeepLinks() {
     if (!url) return;
 
     // Google OAuth callback: gaan://oauth/callback?code=… (or auth/callback)
-    if (url.startsWith("gaan://oauth/callback") || url.startsWith("gaan://auth/callback")) {
-      const parsed = Linking.parse(url);
-      const code = parsed.queryParams?.code ?? parsed.queryParams?.token;
-      if (typeof code === "string" && code) {
-        await finishGoogleSignIn(code);
+    if (isGoogleOAuthCallbackUrl(url)) {
+      const info = await handleGoogleCallbackUrl(url).catch(() => null);
+      if (info) {
+        await useSession.getState().refresh();
       }
       return;
     }

@@ -6,6 +6,7 @@
 import "react-native-url-polyfill/auto";
 import "../utils/installWebCrypto";
 import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
+import Constants from "expo-constants";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import type { AuthMode, SessionInfo } from "../types";
@@ -435,72 +436,204 @@ export async function signIn(username: string, password: string): Promise<Sessio
   return { mode: profile.mode, userId, username: profile.username ?? clean, freshInstall: false, isNewAccount: false };
 }
 
+interface OAuthCallbackParams {
+  code: string | null;
+  errorDescription: string | null;
+}
+
+let inFlightGoogleExchange: { code: string; promise: Promise<SessionInfo> } | null = null;
+let recentGoogleExchange: { code: string; info: SessionInfo; at: number } | null = null;
+let pendingGoogleResolve: ((info: SessionInfo) => void) | null = null;
+let pendingGoogleReject: ((err: Error) => void) | null = null;
+let pendingGooglePromise: Promise<SessionInfo> | null = null;
+
+export function isGoogleOAuthCallbackUrl(url: string): boolean {
+  if (!url) return false;
+  if (url.startsWith("gaan://oauth/callback") || url.startsWith("gaan://auth/callback")) return true;
+  if (url.startsWith("bytune://oauth/callback") || url.startsWith("bytune://auth/callback")) return true;
+  return /^(?:exp|exps|https?):\/\/.*\/--\/oauth\/callback(?:[?#]|$)/i.test(url) ||
+    /^(?:exp|exps):\/\/.*\/oauth\/callback(?:[?#]|$)/i.test(url);
+}
+
+function parseOAuthCallbackParams(url: string): OAuthCallbackParams {
+  try {
+    const parsed = new URL(url);
+    const hashParams = new URLSearchParams(parsed.hash.startsWith("#") ? parsed.hash.slice(1) : parsed.hash);
+    const code =
+      parsed.searchParams.get("code") ??
+      hashParams.get("code") ??
+      parsed.searchParams.get("token") ??
+      hashParams.get("token");
+    const errorDescription =
+      parsed.searchParams.get("error_description") ??
+      hashParams.get("error_description") ??
+      parsed.searchParams.get("error") ??
+      hashParams.get("error");
+    if (code || errorDescription) {
+      return { code, errorDescription };
+    }
+  } catch {
+    /* fall back to Linking.parse for non-standard deep link URLs */
+  }
+  const linked = Linking.parse(url);
+  const rawCode = linked.queryParams?.code ?? linked.queryParams?.token;
+  const rawErr = linked.queryParams?.error_description ?? linked.queryParams?.error;
+  return {
+    code: typeof rawCode === "string" && rawCode ? rawCode : null,
+    errorDescription: typeof rawErr === "string" && rawErr ? rawErr : null,
+  };
+}
+
+function resolveGoogleRedirectUri(): string {
+  const isExpoGo = Boolean(Constants.expoGoConfig);
+  if (isExpoGo) {
+    const expoGoUrl = Linking.createURL("oauth/callback");
+    if (expoGoUrl) return expoGoUrl;
+  }
+  return OAUTH_REDIRECT;
+}
+
+export async function handleGoogleCallbackUrl(url: string): Promise<SessionInfo | null> {
+  if (!isGoogleOAuthCallbackUrl(url)) return null;
+  const { code, errorDescription } = parseOAuthCallbackParams(url);
+  if (!code) {
+    const err = new Error((errorDescription ?? "Google sign-in didn't complete.").slice(0, 300));
+    pendingGoogleReject?.(err);
+    pendingGoogleResolve = null;
+    pendingGoogleReject = null;
+    throw err;
+  }
+  const promise = finishGoogleSignIn(code);
+  pendingGooglePromise = promise;
+  try {
+    const info = await promise;
+    pendingGoogleResolve?.(info);
+    return info;
+  } catch (err) {
+    const failure = err instanceof Error ? err : new Error("Google sign-in didn't complete.");
+    pendingGoogleReject?.(failure);
+    throw failure;
+  } finally {
+    pendingGoogleResolve = null;
+    pendingGoogleReject = null;
+  }
+}
+
 export async function signInGoogle(): Promise<SessionInfo> {
   const c = requireSupabase();
-  const redirectUri = Linking.createURL("oauth/callback", { scheme: "gaan" });
+  const redirectUri = resolveGoogleRedirectUri();
   const { data, error } = await c.auth.signInWithOAuth({
     provider: "google",
     options: {
-      redirectTo: redirectUri || OAUTH_REDIRECT,
+      redirectTo: redirectUri,
       skipBrowserRedirect: true,
       queryParams: { prompt: "select_account" },
     },
   });
   if (error || !data?.url) throw new Error(error?.message ?? "Could not start Google sign-in.");
 
-  const res = await WebBrowser.openAuthSessionAsync(data.url, redirectUri || OAUTH_REDIRECT);
-  if (res.type !== "success" || !res.url) {
-    throw new Error(res.type === "cancel" || res.type === "dismiss" ? "Google sign-in was cancelled." : "Google sign-in didn't complete.");
-  }
+  pendingGooglePromise = null;
+  const deepLinkPromise = new Promise<SessionInfo>((resolve, reject) => {
+    pendingGoogleResolve = resolve;
+    pendingGoogleReject = reject;
+  });
 
-  const parsed = new URL(res.url);
-  const code = parsed.searchParams.get("code");
-  if (!code) {
-    const desc = parsed.searchParams.get("error_description") ?? "Google sign-in didn't complete.";
-    throw new Error(desc.slice(0, 300));
+  try {
+    const res = await WebBrowser.openAuthSessionAsync(data.url, redirectUri);
+    if (res.type === "success" && res.url) {
+      const { code, errorDescription } = parseOAuthCallbackParams(res.url);
+      if (!code) {
+        const msg = errorDescription ?? "Google sign-in didn't complete.";
+        throw new Error(msg.slice(0, 300));
+      }
+      return await finishGoogleSignIn(code);
+    }
+
+    // Android Chrome Custom Tabs sometimes resolves `dismiss` right as Linking
+    // delivers the OAuth callback Intent to MainActivity — wait briefly for it.
+    if (pendingGooglePromise) {
+      return await pendingGooglePromise;
+    }
+
+    const delivered = await Promise.race<SessionInfo | null>([
+      deepLinkPromise,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 600)),
+    ]);
+    if (delivered) return delivered;
+
+    throw new Error(
+      res.type === "cancel" || res.type === "dismiss"
+        ? "Google sign-in was cancelled."
+        : "Google sign-in didn't complete."
+    );
+  } finally {
+    pendingGoogleResolve = null;
+    pendingGoogleReject = null;
+    pendingGooglePromise = null;
   }
-  return finishGoogleSignIn(code);
 }
 
 export async function finishGoogleSignIn(code: string): Promise<SessionInfo> {
-  const { data, error } = await requireSupabase().auth.exchangeCodeForSession(code);
-  if (error) throw new Error(error.message);
-  currentSession = data.session;
-  await persistSession(data.session);
-
-  const userId = data.user.id;
-  let username = (data.user.user_metadata?.user_name ?? data.user.user_metadata?.name ?? "")
-    .toString()
-    .replace(/[^a-zA-Z0-9]/g, "")
-    .toLowerCase()
-    .slice(0, 20);
-  if (username.length < 3) username = `user${userId.slice(0, 8).replace(/[^a-z0-9]/g, "")}`;
-
-  const { data: existing } = await requireSupabase()
-    .from("profiles")
-    .select("username")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (!existing) {
-    let finalName = username;
-    for (let i = 0; i < 5 && !(await usernameAvailable(finalName)); i++) {
-      finalName = `${username}${Math.random().toString(36).replace(/[^a-z0-9]/g, "").slice(2, 6)}`;
-    }
-    await requireSupabase().from("profiles").insert({ id: userId, username: finalName });
-    username = finalName;
-    const meta = data.user.user_metadata ?? {};
-    const fromGoogle = normalizeDisplayName(
-      [...normalizeDisplayName(String(meta.full_name ?? meta.name ?? ""))].slice(0, DISPLAY_NAME_MAX).join("")
-    );
-    const suggested = carriedName ?? (fromGoogle || undefined);
-    const profile = await accountProfile(userId, { username, pendingUsername: true, suggestedDisplayName: suggested });
-    return { mode: profile.mode, userId, username, freshInstall: false, needsUsername: true, isNewAccount: true };
+  if (recentGoogleExchange && recentGoogleExchange.code === code && Date.now() - recentGoogleExchange.at < 30_000) {
+    return recentGoogleExchange.info;
+  }
+  if (inFlightGoogleExchange && inFlightGoogleExchange.code === code) {
+    return inFlightGoogleExchange.promise;
   }
 
-  username = existing.username;
-  const profile = await accountProfile(userId, { username });
-  return { mode: profile.mode, userId, username, freshInstall: false, isNewAccount: false };
+  const run = (async (): Promise<SessionInfo> => {
+    const { data, error } = await requireSupabase().auth.exchangeCodeForSession(code);
+    if (error) throw new Error(error.message);
+    currentSession = data.session;
+    await persistSession(data.session);
+
+    const userId = data.user.id;
+    let username = (data.user.user_metadata?.user_name ?? data.user.user_metadata?.name ?? "")
+      .toString()
+      .replace(/[^a-zA-Z0-9]/g, "")
+      .toLowerCase()
+      .slice(0, 20);
+    if (username.length < 3) username = `user${userId.slice(0, 8).replace(/[^a-z0-9]/g, "")}`;
+
+    const { data: existing } = await requireSupabase()
+      .from("profiles")
+      .select("username")
+      .eq("id", userId)
+      .maybeSingle();
+
+    let info: SessionInfo;
+    if (!existing) {
+      let finalName = username;
+      for (let i = 0; i < 5 && !(await usernameAvailable(finalName)); i++) {
+        finalName = `${username}${Math.random().toString(36).replace(/[^a-z0-9]/g, "").slice(2, 6)}`;
+      }
+      await requireSupabase().from("profiles").insert({ id: userId, username: finalName });
+      username = finalName;
+      const meta = data.user.user_metadata ?? {};
+      const fromGoogle = normalizeDisplayName(
+        [...normalizeDisplayName(String(meta.full_name ?? meta.name ?? ""))].slice(0, DISPLAY_NAME_MAX).join("")
+      );
+      const suggested = carriedName ?? (fromGoogle || undefined);
+      const profile = await accountProfile(userId, { username, pendingUsername: true, suggestedDisplayName: suggested });
+      info = { mode: profile.mode, userId, username, freshInstall: false, needsUsername: true, isNewAccount: true };
+    } else {
+      username = existing.username;
+      const profile = await accountProfile(userId, { username });
+      info = { mode: profile.mode, userId, username, freshInstall: false, isNewAccount: false };
+    }
+
+    recentGoogleExchange = { code, info, at: Date.now() };
+    return info;
+  })();
+
+  inFlightGoogleExchange = { code, promise: run };
+  try {
+    return await run;
+  } finally {
+    if (inFlightGoogleExchange?.code === code) {
+      inFlightGoogleExchange = null;
+    }
+  }
 }
 
 export async function setUsername(username: string, displayName?: string): Promise<SessionInfo> {
