@@ -359,6 +359,24 @@ jest.mock("expo-image-manipulator", () => ({
   })),
 }));
 
+jest.mock("expo-crypto", () => {
+  const webCrypto = globalThis.crypto;
+  return {
+    getRandomValues: <T extends ArrayBufferView<ArrayBuffer>>(arr: T): T => {
+      if (typeof webCrypto?.getRandomValues === "function") {
+        return webCrypto.getRandomValues(arr);
+      }
+      const bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 37 + 17) & 0xff;
+      return arr;
+    },
+    randomUUID: (): string =>
+      typeof webCrypto?.randomUUID === "function"
+        ? webCrypto.randomUUID()
+        : "11111111-1111-4111-8111-111111111111",
+  };
+});
+
 jest.mock("react-native-safe-area-context", () => {
   const { View } = require("react-native");
   return {

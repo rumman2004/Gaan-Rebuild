@@ -1,3 +1,5 @@
+import './src/utils/installWebCrypto';
+
 import { registerRootComponent } from 'expo';
 
 import App from './App';

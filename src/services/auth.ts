@@ -4,6 +4,7 @@
  * + gaan://oauth/callback, guest mode, display names, and Keystore/Keychain token sealing.
  */
 import "react-native-url-polyfill/auto";
+import "../utils/installWebCrypto";
 import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
