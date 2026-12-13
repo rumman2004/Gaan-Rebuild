@@ -161,14 +161,6 @@ jest.mock("expo-web-browser", () => ({
   maybeCompleteAuthSession: jest.fn(() => ({ type: "failed" })),
 }));
 
-jest.mock("expo-application", () => ({
-  applicationId: "com.gaan.mobile",
-  nativeApplicationVersion: "1.31",
-  nativeBuildVersion: "1",
-  getAndroidId: jest.fn(() => null),
-  getIosIdForVendorAsync: jest.fn(async () => null),
-}));
-
 jest.mock("expo-constants", () => ({
   __esModule: true,
   default: {
@@ -354,8 +346,6 @@ jest.mock("youtubei.js", () => ({
   UniversalCache: jest.fn(),
   Platform: { shim: {} },
 }));
-
-jest.mock("expo-crypto", () => jest.requireActual("node:crypto"));
 
 jest.mock("react-native-safe-area-context", () => {
   const { View } = require("react-native");

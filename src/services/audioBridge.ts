@@ -80,9 +80,6 @@ interface GaanAudioNativeModule {
   playToneBurst?(assetUri: string): Promise<void>;
   sampleImageRgba?(uri: string, size: number): Promise<string | null>;
   analyzeTrackUri?(uri: string, headers: Record<string, string>, durationSec: number): Promise<NativeTrackAnalysis | null>;
-  setPlaybackLeaseRequired?(required: boolean): Promise<void>;
-  setPlaybackLease?(accountId: string, instanceId: string, ownerEpoch: number, durationMs: number): Promise<void>;
-  clearPlaybackLease?(): Promise<void>;
   addListener?(eventName: string, listener: (event: any) => void): { remove: () => void };
 }
 
@@ -117,18 +114,6 @@ export async function pauseNativeDeck(deck: "A" | "B"): Promise<void> {
 
 export async function stopNativeDeck(deck: "A" | "B"): Promise<void> {
   if (native) await native.stop(deck);
-}
-
-export async function setNativePlaybackLeaseRequired(required: boolean): Promise<void> {
-  if (native?.setPlaybackLeaseRequired) await native.setPlaybackLeaseRequired(required);
-}
-
-export async function setNativePlaybackLease(accountId: string, instanceId: string, ownerEpoch: number, durationMs: number): Promise<void> {
-  if (native?.setPlaybackLease) await native.setPlaybackLease(accountId, instanceId, ownerEpoch, Math.max(0, durationMs));
-}
-
-export async function clearNativePlaybackLease(): Promise<void> {
-  if (native?.clearPlaybackLease) await native.clearPlaybackLease();
 }
 
 export async function seekNativeDeck(deck: "A" | "B", sec: number): Promise<void> {
@@ -243,7 +228,7 @@ export async function analyzeTrackNative(
 }
 
 export function subscribeAudioEvent<T = any>(
-  eventName: "onProgress" | "onEnded" | "onError" | "onRemoteAction" | "onFftBins" | "onDeviceChange" | "onLeaseExpired",
+  eventName: "onProgress" | "onEnded" | "onError" | "onRemoteAction" | "onFftBins" | "onDeviceChange",
   listener: (payload: T) => void
 ): () => void {
   if (!native?.addListener) return () => {};

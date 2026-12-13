@@ -66,12 +66,6 @@ class GaanAudioModule : Module() {
   private var currentRate: Float = 1.0f
   private var skipSilenceEnabled: Boolean = false
   private var selectedDeviceId: String = ""
-  @Volatile private var playbackLeaseRequired = false
-  @Volatile private var playbackLeaseAccount: String? = null
-  @Volatile private var playbackLeaseInstance: String? = null
-  @Volatile private var playbackLeaseEpoch: Long = -1L
-  @Volatile private var playbackLeaseDeadlineElapsed: Long = 0L
-  private var leaseWatchdog: Runnable? = null
 
   private var dynamics: DynamicsProcessing? = null
   private var fallbackEq: Equalizer? = null
@@ -84,18 +78,13 @@ class GaanAudioModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("GaanAudio")
 
-    Events("onProgress", "onEnded", "onError", "onRemoteAction", "onFftBins", "onDeviceChange", "onLeaseExpired")
+    Events("onProgress", "onEnded", "onError", "onRemoteAction", "onFftBins", "onDeviceChange")
 
     OnCreate {
       GaanMediaBus.onRemoteAction = { action, seekTime ->
         mainHandler.post {
           val payload = if (seekTime != null) mapOf("action" to action, "seekTime" to seekTime) else mapOf("action" to action)
           sendEvent("onRemoteAction", payload)
-        }
-      }
-      GaanMediaBus.onPlaybackLeaseExpired = { epoch ->
-        mainHandler.post {
-          if (playbackLeaseRequired && playbackLeaseEpoch == epoch) expirePlaybackLease()
         }
       }
       initDecks()
@@ -106,15 +95,12 @@ class GaanAudioModule : Module() {
       mainHandler.removeCallbacksAndMessages(null)
       unregisterDeviceWatch()
       GaanMediaBus.onRemoteAction = null
-      GaanMediaBus.onPlaybackLeaseExpired = null
-      clearPlaybackLeaseState(stopAudio = true, emitExpiry = false)
       releaseDecks()
       scope.cancel()
     }
 
     AsyncFunction("load") { deck: String, uri: String, headers: Map<String, String>, startSec: Double ->
       runOnMainSync {
-        requirePlaybackLease()
         val player = deckFor(deck) ?: initSingleDeck(deck)
         deckHeaders[deck] = headers
         val item = MediaItem.fromUri(Uri.parse(uri))
@@ -128,7 +114,6 @@ class GaanAudioModule : Module() {
 
     AsyncFunction("play") { deck: String ->
       runOnMainSync {
-        requirePlaybackLease()
         val p = deckFor(deck) ?: return@runOnMainSync
         p.playbackParameters = PlaybackParameters(currentRate, 1.0f)
         p.play()
@@ -148,38 +133,6 @@ class GaanAudioModule : Module() {
         p.stop()
         p.clearMediaItems()
       }
-    }
-
-    AsyncFunction("setPlaybackLeaseRequired") { required: Boolean ->
-      runOnMainSync {
-        playbackLeaseRequired = required
-        if (!required) clearPlaybackLeaseState(stopAudio = false, emitExpiry = false)
-      }
-    }
-
-    AsyncFunction("setPlaybackLease") { accountId: String, instanceId: String, ownerEpoch: Double, durationMs: Double ->
-      runOnMainSync {
-        val epoch = ownerEpoch.toLong()
-        if (ownerEpoch != epoch.toDouble() || epoch < 0L) throw IllegalArgumentException("PLAYBACK_INVALID_LEASE")
-        if (playbackLeaseAccount != null && playbackLeaseAccount != accountId) {
-          playbackLeaseEpoch = -1L
-          playbackLeaseInstance = null
-        }
-        if (epoch < playbackLeaseEpoch) throw IllegalStateException("PLAYBACK_STALE_STATE")
-        playbackLeaseRequired = true
-        playbackLeaseAccount = accountId
-        playbackLeaseInstance = instanceId
-        playbackLeaseEpoch = epoch
-        playbackLeaseDeadlineElapsed = SystemClock.elapsedRealtime() + durationMs.toLong().coerceAtLeast(0L)
-        GaanMediaBus.playbackLeaseEpoch = epoch
-        GaanMediaBus.playbackLeaseDeadlineElapsed = playbackLeaseDeadlineElapsed
-        armLeaseWatchdog()
-        GaanMediaBus.service?.schedulePlaybackLeaseExpiry(playbackLeaseDeadlineElapsed, epoch)
-      }
-    }
-
-    AsyncFunction("clearPlaybackLease") {
-      runOnMainSync { clearPlaybackLeaseState(stopAudio = true, emitExpiry = false) }
     }
 
     AsyncFunction("seek") { deck: String, sec: Double ->
@@ -467,68 +420,6 @@ class GaanAudioModule : Module() {
       "onProgress",
       mapOf("deck" to deck, "position" to pos, "duration" to dur, "playing" to player.isPlaying)
     )
-  }
-
-  private fun requirePlaybackLease() {
-    if (!playbackLeaseRequired) return
-    if (playbackLeaseAccount == null || playbackLeaseInstance == null ||
-      playbackLeaseDeadlineElapsed <= SystemClock.elapsedRealtime()) {
-      expirePlaybackLease()
-      throw IllegalStateException("PLAYBACK_LEASE_EXPIRED")
-    }
-  }
-
-  private fun armLeaseWatchdog() {
-    leaseWatchdog?.let { mainHandler.removeCallbacks(it) }
-    val deadline = playbackLeaseDeadlineElapsed
-    val task = Runnable {
-      if (playbackLeaseRequired && playbackLeaseDeadlineElapsed == deadline && deadline <= SystemClock.elapsedRealtime()) {
-        expirePlaybackLease()
-      }
-    }
-    leaseWatchdog = task
-    mainHandler.postDelayed(task, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
-  }
-
-  private fun clearPlaybackLeaseState(stopAudio: Boolean, emitExpiry: Boolean) {
-    leaseWatchdog?.let { mainHandler.removeCallbacks(it) }
-    leaseWatchdog = null
-    playbackLeaseAccount = null
-    playbackLeaseInstance = null
-    playbackLeaseDeadlineElapsed = 0L
-    GaanMediaBus.playbackLeaseDeadlineElapsed = 0L
-    GaanMediaBus.service?.clearPlaybackLeaseExpiry()
-    if (stopAudio) {
-      val stopPlayers = Runnable {
-        try {
-          playerA?.stop()
-          playerA?.clearMediaItems()
-        } catch (_: Throwable) {}
-        try {
-          playerB?.stop()
-          playerB?.clearMediaItems()
-        } catch (_: Throwable) {}
-        GaanMediaBus.playing = false
-        try {
-          GaanMediaBus.service?.refreshNotification()
-        } catch (_: Throwable) {}
-      }
-      // ExoPlayer must only be touched on the Android main thread (e.g. OnDestroy during Metro reload runs on a worker thread).
-      if (Looper.myLooper() == Looper.getMainLooper()) {
-        stopPlayers.run()
-      } else {
-        mainHandler.post(stopPlayers)
-      }
-    }
-    if (emitExpiry) {
-      try {
-        sendEvent("onLeaseExpired", mapOf("ownerEpoch" to playbackLeaseEpoch))
-      } catch (_: Throwable) {}
-    }
-  }
-
-  private fun expirePlaybackLease() {
-    clearPlaybackLeaseState(stopAudio = true, emitExpiry = true)
   }
 
   private fun startProgressLoop() {

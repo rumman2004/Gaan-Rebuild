@@ -1,3 +1,17 @@
+# Current Status (2026-12-13 — Independent Per-Device Playback)
+
+Multi-device playback sync has been removed from Mobile and Desktop (`SYNC_REMOVAL_PLAN.md`). Every phone and computer signed into the same account plays its own local queue and audio independently without handoff, active-device leases, or remote control. Listen-Together **Rooms** (`rooms.ts`, `roomsController.ts`) remain unchanged.
+
+- Deleted `src/services/playbackSync/`, `src/store/playback.ts`, `ConnectDeviceButton.tsx`, `DevicePickerModal.tsx`, `mobile-handoff/`, `scripts/check-backend.mjs`, `MOBILE_HANDOFF.md`, `MOBILE_PROMPT.md`, `MOBILE_TEST_CHECKLIST.md`, and sync tests.
+- Removed native lease enforcement & watchdogs from `modules/gaan-audio` (`GaanAudioModule.kt`, `GaanPlaybackService.kt`, `GaanAudioModule.swift`) and `src/services/audioBridge.ts`, while keeping audio focus, Becoming Noisy / unplugged pause, `onDeviceChange`, background service, lock-screen media controls, and `AVAudioSession` interruption resume (`resumeRequested`).
+- Removed unused sync-only packages (`@react-native-community/netinfo`, `expo-application`, `expo-crypto`).
+- Added independent per-device recommendation play-outcome logging (`classifyPlayOutcome`, `emitPlayOutcome`, `createClientEventId`) in `src/services/playbackEvents.ts` and `src/services/audio.ts` (`completed` >= 80%, `skipped_early` < 30s, ignored < 5s, idempotent by `clientEventId`).
+- Added offline verification in `__tests__/localPlaybackNoSync.test.ts`.
+
+---
+
+# Historical Log
+
 # PROVISIONAL: built on an unverified contract
 
 Live verification against Supabase (`LIVE_TEST_RUNBOOK.md`) has **NOT RUN** yet (`Global Auth logout` is `BLOCKED` by current playback-only revocation semantics). Do not treat this mobile port as release-ready until the live multi-device scenarios in `MOBILE_TEST_CHECKLIST.md` pass with real credentials.

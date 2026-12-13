@@ -8,10 +8,7 @@ import { Animated, Easing, Pressable, StyleSheet, Text, View, type LayoutChangeE
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import * as Haptics from "expo-haptics";
 import { Volume1, Volume2, VolumeX } from "lucide-react-native";
-import { useDisplayedPlaybackPosition } from "../services/playbackSync/remoteProgress";
-import { isPlaybackDisconnected, isRemotePlayback, usePlayback, usePlaybackPresence } from "../store/playback";
 import { usePlayer } from "../store/player";
-import { useSession } from "../store/session";
 import { useSettings } from "../store/settings";
 import { TOUCH_TARGET_MIN, useTheme } from "../theme";
 import { fmtTime } from "../utils/format";
@@ -26,22 +23,15 @@ export function SeekBar({
   disabled?: boolean;
 }) {
   const theme = useTheme();
-  const position = useDisplayedPlaybackPosition();
+  const position = usePlayer((s) => s.position);
   const duration = usePlayer((s) => s.duration);
   const buffered = usePlayer((s) => s.buffered);
-  const localPlaying = usePlayer((s) => s.playing);
+  const isPlaying = usePlayer((s) => s.playing);
   const buffering = usePlayer((s) => s.buffering);
   const seekNonce = usePlayer((s) => s.seekNonce);
   const seek = usePlayer((s) => s.seek);
-  const playbackSpeed = useSettings((s) => s.playbackSpeed);
-  const accountMode = useSession((s) => s.mode === "account");
-  const playback = usePlaybackPresence();
-  const remote = isRemotePlayback(playback);
-  const disconnected = isPlaybackDisconnected(playback, accountMode);
-  const controlsDisabled = disabled || disconnected;
-
-  const isPlaying = remote ? Boolean(playback.state?.playing && playback.phase === "connected") : localPlaying;
-  const activeRate = remote ? (playback.state?.playbackRate ?? 1) : playbackSpeed;
+  const activeRate = useSettings((s) => s.playbackSpeed);
+  const controlsDisabled = disabled;
 
   const [dragValue, setDragValue] = useState<number | null>(null);
   const dragValueRef = useRef<number | null>(null);
@@ -84,7 +74,7 @@ export function SeekBar({
       return;
     }
 
-    const leadMs = remote ? 270 : 165;
+    const leadMs = 165;
     const leadSec = Math.min((leadMs / 1000) * activeRate, Math.max(0, max - shown));
     const leadPct = Math.min(1, (shown + leadSec) / max);
     Animated.timing(progressAnim, {
@@ -93,7 +83,7 @@ export function SeekBar({
       easing: Easing.linear,
       useNativeDriver: true,
     }).start();
-  }, [pct, shown, max, known, isPlaying, buffering, dragValue, seekNonce, controlsDisabled, activeRate, remote, progressAnim]);
+  }, [pct, shown, max, known, isPlaying, buffering, dragValue, seekNonce, controlsDisabled, activeRate, progressAnim]);
 
   const valueAt = (x: number): number => {
     const w = Math.max(1, trackWidthRef.current);
@@ -230,9 +220,7 @@ export function VolumeRow({
   const muted = usePlayer((s) => s.muted);
   const setVolume = usePlayer((s) => s.setVolume);
   const toggleMute = usePlayer((s) => s.toggleMute);
-  const accountMode = useSession((s) => s.mode === "account");
-  const disconnected = usePlayback((s) => isPlaybackDisconnected(s, accountMode));
-  const controlsDisabled = disabled || disconnected;
+  const controlsDisabled = disabled;
   const widthRef = useRef(1);
   const pct = muted ? 0 : volume;
 

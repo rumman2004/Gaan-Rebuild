@@ -34,7 +34,6 @@ import { RootNavigator } from "./src/navigation/RootNavigator";
 import { OnboardingScreen } from "./src/screens/OnboardingScreen";
 import { NowPlayingModal } from "./src/components/NowPlayingModal";
 import { OutputRouteModal } from "./src/components/AudioModals";
-import { DevicePickerModal } from "./src/components/DevicePickerModal";
 import { AccountModals } from "./src/components/AccountModals";
 import { DialogModal } from "./src/components/DialogModal";
 import { PlaylistPickerModal } from "./src/components/PlaylistPickerModal";
@@ -55,15 +54,12 @@ import { listenForRooms, handleRoomInviteCode } from "./src/services/roomsContro
 import { watchSyncRestores } from "./src/services/syncRestore";
 import { engineBoot } from "./src/services/audio";
 import { initAutoplay } from "./src/services/autoplay";
-import { installPlayerRouting, startPlaybackCoordinator } from "./src/services/playbackSync/controller";
-import { setPlaybackAudioAllowed } from "./src/services/playbackSync/audioGate";
-import { setNativePlaybackLeaseRequired } from "./src/services/audioBridge";
 import {
   checkInitialAudioFileLaunch,
   handleIncomingFileUris,
   isIncomingAudioLink,
 } from "./src/services/localLibrary";
-import { finishGoogleSignIn, sessionInfoSync } from "./src/services/auth";
+import { finishGoogleSignIn } from "./src/services/auth";
 import { verifySupabaseProject } from "./src/utils/config";
 
 /* Keep the native splash on screen until we explicitly hide it */
@@ -166,15 +162,8 @@ function useBootstrap(onReady: () => void, onFatal: (message: string) => void) {
         if (typeof unRooms     === "function") cleanups.push(unRooms);
         if (typeof unSync      === "function") cleanups.push(unSync);
 
-        // 4. Multi-device playback gate & routing + audio engine
-        if (sessionInfoSync().mode === "account") {
-          setPlaybackAudioAllowed(false);
-        }
-        await setNativePlaybackLeaseRequired(sessionInfoSync().mode === "account");
-        installPlayerRouting();
-        await engineBoot();
-        const unPlayback = startPlaybackCoordinator();
-        cleanups.push(unPlayback);
+        // 4. Local audio engine
+        engineBoot();
 
         // 5. Autoplay and local-library check
         initAutoplay();
@@ -282,7 +271,6 @@ function Inner() {
       {/* Global overlays — always rendered so stores can open them */}
       <NowPlayingModal />
       <OutputRouteModal />
-      <DevicePickerModal />
       <AccountModals />
       <DialogModal />
       <PlaylistPickerModal />

@@ -57,7 +57,6 @@ import {
   Infinity as InfinityIcon,
   Info,
   Languages,
-  Laptop,
   Leaf,
   Library,
   ListMusic,
@@ -71,7 +70,6 @@ import {
   Repeat2,
   Search,
   SlidersHorizontal,
-  Smartphone,
   Sparkles,
   Speaker,
   Sun,
@@ -95,21 +93,8 @@ import {
 } from "../store/settings";
 import { useSession, shownName } from "../store/session";
 import { useLibrary } from "../store/library";
-import {
-  formatPlaybackHeartbeatTime,
-  onlinePlaybackDeviceCount,
-  playbackSyncStateLabel,
-  usePlaybackPresence,
-} from "../store/playback";
 import { useSpotify, connectSpotifyFlow } from "../store/spotify";
 import { useUI } from "../store/ui";
-import {
-  removeOtherPlaybackDevices,
-  removePlaybackDevice,
-  renameCurrentDevice,
-  retryPlaybackConnection,
-} from "../services/playbackSync/controller";
-import { playbackDeviceName } from "../services/playbackSync/identity";
 import { useUpdates, DOWNLOAD_PAGE } from "../services/updates";
 import { backupExport, backupImport } from "../services/backup";
 import { resetAllAppData } from "../services/storage";
@@ -651,8 +636,6 @@ const MATCH_LANGUAGE_LABEL: Record<MatchLanguage | "", string> = {
 function AccountPane() {
   const theme = useTheme();
   const session = useSession();
-  const playback = usePlaybackPresence();
-  const onlineDevices = onlinePlaybackDeviceCount(playback);
   const { openDialog, toast } = useUI.getState();
   const spotifyStatus = useSpotify((st) => st.status);
   const spotifyConnecting = useSpotify((st) => st.connecting);
@@ -738,106 +721,6 @@ function AccountPane() {
           onChange={(l) => setMatchLanguage(l as MatchLanguage)}
         />
       </Card>
-
-      {signedIn && (
-        <Card
-          title="Playback devices"
-          note="Control multi-device handoff for this account. Removing a device ends its playback registration only and does not sign you out."
-        >
-          <SettingRow
-            icon={Smartphone}
-            title="This phone's device name"
-            note={playback.deviceName ?? "This phone"}
-            onPress={() =>
-              openDialog({
-                title: "Rename this device",
-                body: "Shown to your other GAAN devices when switching playback (1-64 printable characters).",
-                initialValue: playback.deviceName ?? "",
-                placeholder: "Device name",
-                confirmLabel: "Save",
-                onConfirm: (raw) => {
-                  let trimmed: string;
-                  try {
-                    trimmed = playbackDeviceName(raw);
-                  } catch (err) {
-                    toast(err instanceof Error ? err.message : "Invalid device name", "error");
-                    return;
-                  }
-                  void run(() => renameCurrentDevice(trimmed), `Device renamed to ${trimmed}`);
-                },
-              })
-            }
-          />
-          <SettingRow
-            icon={Wifi}
-            title="Sync status"
-            noteLines={4}
-            note={[
-              playback.phase === "connected"
-                ? `${playbackSyncStateLabel(playback)} · ${onlineDevices} online device${onlineDevices === 1 ? "" : "s"}`
-                : playbackSyncStateLabel(playback),
-              `Last error: ${playback.lastErrorCode ?? playback.error ?? "None"}`,
-              `Last heartbeat: ${formatPlaybackHeartbeatTime(playback.lastHeartbeatMs)}`,
-              `Channel: ${playback.channelState ?? "idle"}`,
-            ].join("\n")}
-            right={
-              playback.error !== "PLAYBACK_DEVICE_REVOKED" ? (
-                <Pressable
-                  onPress={() => void run(() => retryPlaybackConnection(), "Reconnected playback sync")}
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel="Retry"
-                  style={[
-                    s.idBtn,
-                    {
-                      backgroundColor: theme.panel,
-                      borderColor: theme.hairlineColor,
-                      opacity: busy ? 0.5 : 1,
-                    },
-                  ]}
-                >
-                  <Text style={[s.idBtnLabel, { color: theme.inkHi }]}>Retry</Text>
-                </Pressable>
-              ) : undefined
-            }
-          />
-          <SettingRow
-            icon={Laptop}
-            title="Remove other playback devices"
-            note="Stops and removes all other devices from playback sync"
-            onPress={
-              busy || playback.phase !== "connected"
-                ? undefined
-                : () =>
-                    openDialog({
-                      title: "Remove other playback devices?",
-                      body: "Your other desktops, phones, and web players will lose active playback sync until they reconnect.",
-                      confirmLabel: "Remove others",
-                      danger: true,
-                      onConfirm: () => void run(() => removeOtherPlaybackDevices(), "Removed other playback devices"),
-                    })
-            }
-          />
-          <SettingRow
-            icon={Trash2}
-            title="Remove from playback devices"
-            note="Ends multi-device playback on this phone (keeps your account signed in)"
-            danger
-            onPress={
-              busy || playback.phase !== "connected"
-                ? undefined
-                : () =>
-                    openDialog({
-                      title: "Remove this phone from playback devices?",
-                      body: "This stops multi-device playback sync on this phone without signing you out of your GAAN account.",
-                      confirmLabel: "Remove device",
-                      danger: true,
-                      onConfirm: () => void run(() => removePlaybackDevice(), "Removed from playback devices"),
-                    })
-            }
-          />
-        </Card>
-      )}
 
       {signedIn && (
         <Card title="Session">

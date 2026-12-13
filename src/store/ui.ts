@@ -108,7 +108,6 @@ export interface UIState {
   createMenuOpen: boolean;
   accountModal: AccountModalMode;
   outputPickerOpen: boolean;
-  devicePickerOpen: boolean;
   toasts: ToastItem[];
   hoverArt: string | null;
   homeReloadNonce: number;
@@ -139,8 +138,6 @@ export interface UIState {
   openAccountModal(mode: AccountModalMode): void;
   closeAccountModal(): void;
   setOutputPickerOpen(open: boolean): void;
-  openDevicePicker(): void;
-  closeDevicePicker(): void;
   toast(
     message: string,
     kind?: ToastKind,
@@ -174,7 +171,6 @@ export const useUI = create<UIState>((set, get) => ({
   createMenuOpen: false,
   accountModal: null,
   outputPickerOpen: false,
-  devicePickerOpen: false,
   toasts: [],
   hoverArt: null,
   homeReloadNonce: 0,
@@ -331,14 +327,6 @@ export const useUI = create<UIState>((set, get) => ({
 
   setOutputPickerOpen(outputPickerOpen) {
     set({ outputPickerOpen });
-  },
-
-  openDevicePicker() {
-    set({ devicePickerOpen: true });
-  },
-
-  closeDevicePicker() {
-    set({ devicePickerOpen: false });
   },
 
   toast(message, kind = "info", duration = 3500, action) {

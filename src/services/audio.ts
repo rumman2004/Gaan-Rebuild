@@ -43,9 +43,7 @@ import {
 } from "./audioBridge";
 import { localTrackUrl } from "./localLibrary";
 import { localGainDb, resolveStream, retryStream } from "./musicService";
-import { emitPlayEvent } from "./playbackEvents";
-import { canResumePlaybackAudio, playbackAudioAllowed } from "./playbackSync/audioGate";
-import { PLAYBACK_AUDIO_STOP_TIMEOUT_MS } from "./playbackSync/types";
+import { createClientEventId, emitPlayEvent, emitPlayOutcome } from "./playbackEvents";
 
 export { EQ_BANDS };
 
@@ -165,6 +163,7 @@ let silenceTailTimer: ReturnType<typeof setInterval> | null = null;
 
 interface Accum {
   id: string;
+  clientEventId: string;
   playedMs: number;
   pendingMs: number;
   lastPos: number;
@@ -326,7 +325,7 @@ function ppRampGain(): number {
 function startPpRamp(dir: 0 | 1): void {
   const from = ppRamp ? ppRampGain() : dir === 1 ? 0 : 1;
   stopPpRamp();
-  if (!initialized || !playbackAudioAllowed()) return;
+  if (!initialized) return;
   ppRamp = {
     dir,
     from,
@@ -398,7 +397,7 @@ function fadeMsForNext(): number {
 }
 
 function maybeArmTransition(): void {
-  if (!playbackAudioAllowed() || fade || armed) return;
+  if (fade || armed) return;
   if (useSleepTimer.getState().endOfSong) return;
   const fadeMs = fadeMsForNext();
   if (fadeMs < 500) return;
@@ -419,13 +418,9 @@ function maybeArmTransition(): void {
 }
 
 async function beginFade(nextTrack: Track, fadeMs: number): Promise<void> {
-  if (!playbackAudioAllowed()) {
-    armed = null;
-    return;
-  }
   const stand = standbyDeck();
   const token = ++transitionToken;
-  const stale = (): boolean => token !== transitionToken || !playbackAudioAllowed();
+  const stale = (): boolean => token !== transitionToken;
   try {
     const local = !!nextTrack.localPath || nextTrack.id.startsWith("local:");
     const uri = local
@@ -589,7 +584,7 @@ function completeTransition(
 
     const pos = Math.max(0, deckPos[mainDeck]);
     flushAccum("stop");
-    accum = { id: f.toId, playedMs: 0, pendingMs: 0, lastPos: pos };
+    accum = { id: f.toId, clientEventId: createClientEventId(), playedMs: 0, pendingMs: 0, lastPos: pos };
     emitPlayEvent("start", f.to, pos, 0, 0);
     useLibrary.getState().pushHistory(f.to);
     advancingToId = f.toId;
@@ -630,7 +625,7 @@ function accumulate(trackId: string, nowPos: number): void {
   if (!state.playing) return;
   const track = state.queue[state.index];
   if (!track || track.id !== trackId) return;
-  if (!accum || accum.id !== trackId) accum = { id: trackId, playedMs: 0, pendingMs: 0, lastPos: nowPos };
+  if (!accum || accum.id !== trackId) accum = { id: trackId, clientEventId: createClientEventId(), playedMs: 0, pendingMs: 0, lastPos: nowPos };
   const delta = nowPos - accum.lastPos;
   if (delta > 0 && delta < 2.5) {
     accum.playedMs += delta * 1000;
@@ -655,6 +650,7 @@ function flushAccum(type: "stop" | "pause"): void {
       useListening.getState().recordSkip(track);
     }
     if (track) useJournal.getState().record(track, accum.playedMs / 1000);
+    if (track) emitPlayOutcome(track, accum.playedMs / 1000, accum.clientEventId);
     accum = null;
   }
 }
@@ -691,7 +687,6 @@ function sleepStopsHere(): boolean {
 }
 
 function onTrackEnded(): void {
-  if (!playbackAudioAllowed()) return;
   const state = usePlayer.getState();
   const current = state.queue[state.index] ?? null;
   if (!current || loadedId !== current.id) return;
@@ -725,7 +720,7 @@ function updateMediaSession(track: Track | null, playing?: boolean, pos?: number
 }
 
 async function loadTrack(track: Track | null, autoplay: boolean): Promise<void> {
-  if (!initialized || !playbackAudioAllowed()) return;
+  if (!initialized) return;
   disarmSilenceTail();
   transitionToken += 1;
   armed = null;
@@ -754,18 +749,17 @@ async function loadTrack(track: Track | null, autoplay: boolean): Promise<void> 
   });
   loadingTask = { id: track.id, promise };
   await promise;
-  if (!playbackAudioAllowed()) return;
   const st = usePlayer.getState();
   if (st.queue[st.index]?.id === track.id) prefetchLoudness(upNext(st));
 }
 
 async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): Promise<void> {
-  if (!initialized || !playbackAudioAllowed()) return;
+  if (!initialized) return;
   const seq = ++loadSeq;
   try {
     if (track.localPath || track.id.startsWith("local:")) {
       const src = track.localPath ?? localTrackUrl(track.id);
-      if (seq !== loadSeq || !playbackAudioAllowed()) return;
+      if (seq !== loadSeq) return;
       if (!src) throw new Error(LOCAL_MISSING);
       levelLocal(track);
       refreshVolumes();
@@ -777,9 +771,8 @@ async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): P
       deckPos[mainDeck] = startAt;
       deckDur[mainDeck] = track.duration || 0;
       await loadNativeDeck(mainDeck, src, {}, startAt);
-      if (seq !== loadSeq || !playbackAudioAllowed()) {
-        if (!playbackAudioAllowed()) await stopNativeDeck(mainDeck);
-        if (seq === loadSeq) usePlayer.setState({ buffering: false });
+      if (seq !== loadSeq) {
+        usePlayer.setState({ buffering: false });
         return;
       }
       loadedId = track.id;
@@ -802,7 +795,7 @@ async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): P
       STREAM_MAX_KBPS[useSettings.getState().streamingQuality]
     );
     const cur = usePlayer.getState().queue[usePlayer.getState().index];
-    if (cur?.id !== track.id || seq !== loadSeq || !playbackAudioAllowed()) {
+    if (cur?.id !== track.id || seq !== loadSeq) {
       if (seq === loadSeq) usePlayer.setState({ buffering: false });
       return;
     }
@@ -817,9 +810,8 @@ async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): P
     deckPos[mainDeck] = startAt;
     deckDur[mainDeck] = track.duration || 0;
     await loadNativeDeck(mainDeck, resolved.url, STREAM_HEADERS, startAt);
-    if (seq !== loadSeq || !playbackAudioAllowed()) {
-      if (!playbackAudioAllowed()) await stopNativeDeck(mainDeck);
-      if (seq === loadSeq) usePlayer.setState({ buffering: false });
+    if (seq !== loadSeq) {
+      usePlayer.setState({ buffering: false });
       return;
     }
     loadedId = track.id;
@@ -834,7 +826,7 @@ async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): P
     if (trim && trim.tail > 0.05 && usePlayer.getState().playing) armSilenceTail(trim.tail);
   } catch (err) {
     const cur = usePlayer.getState().queue[usePlayer.getState().index];
-    if (cur?.id !== track.id || seq !== loadSeq || !playbackAudioAllowed()) {
+    if (cur?.id !== track.id || seq !== loadSeq) {
       if (seq === loadSeq) usePlayer.setState({ buffering: false });
       return;
     }
@@ -850,7 +842,7 @@ function onStartedPlaying(cur: Track): void {
   if (historyForId !== cur.id) {
     historyForId = cur.id;
     useLibrary.getState().pushHistory(cur);
-    accum = { id: cur.id, playedMs: 0, pendingMs: 0, lastPos: deckPos[mainDeck] };
+    accum = { id: cur.id, clientEventId: createClientEventId(), playedMs: 0, pendingMs: 0, lastPos: deckPos[mainDeck] };
     emitPlayEvent("start", cur, deckPos[mainDeck], 0, 0);
   } else {
     emitPlayEvent("resume", cur, deckPos[mainDeck], (accum?.playedMs ?? 0) / 1000, 0);
@@ -858,7 +850,6 @@ function onStartedPlaying(cur: Track): void {
 }
 
 function handleFailure(track: Track, err?: unknown): void {
-  if (!playbackAudioAllowed()) return;
   const state = usePlayer.getState();
   if (state.queue[state.index]?.id !== track.id) return;
   usePlayer.setState({ buffering: false });
@@ -937,7 +928,6 @@ export function initAudioEngine(): void {
   );
 
   subscribeAudioEvent<PlaybackProgressEvent>("onProgress", (ev) => {
-    if (!playbackAudioAllowed()) return;
     const d = ev.deck;
     if (d !== "A" && d !== "B") return;
     deckPos[d] = ev.position;
@@ -954,13 +944,11 @@ export function initAudioEngine(): void {
   });
 
   subscribeAudioEvent<{ deck: DeckId }>("onEnded", (ev) => {
-    if (!playbackAudioAllowed()) return;
     if (ev.deck === "A" || ev.deck === "B") deckEnded[ev.deck] = true;
     if (ev.deck === mainDeck) onTrackEnded();
   });
 
   subscribeAudioEvent<{ deck: DeckId; message?: string }>("onError", (ev) => {
-    if (!playbackAudioAllowed()) return;
     if (ev.deck !== mainDeck) {
       const toId = fade?.toId ?? armed?.toId;
       if (toId) {
@@ -1002,7 +990,7 @@ export function initAudioEngine(): void {
         if (typeof a.seekTime === "number") usePlayer.getState().seek(a.seekTime);
         break;
       case "resumeRequested":
-        if (canResumePlaybackAudio()) tap.press("play");
+        tap.press("play");
         break;
     }
   });
@@ -1013,9 +1001,7 @@ export function initAudioEngine(): void {
 
   let prevHadExternal = false;
   subscribeAudioEvent("onDeviceChange", () => {
-    if (!playbackAudioAllowed()) return;
     void listAudioOutputDevices().then((devices) => {
-      if (!playbackAudioAllowed()) return;
       const hasExternal = devices.some((d) => d.active && (d.type === "bluetooth" || d.type === "wired"));
       if (prevHadExternal && !hasExternal && usePlayer.getState().playing) {
         stopHere({ until: "play" }, () => usePlayer.getState().setPlaying(false));
@@ -1025,7 +1011,7 @@ export function initAudioEngine(): void {
   });
 
   usePlayer.subscribe((state, prev) => {
-    if (!initialized || !playbackAudioAllowed()) return;
+    if (!initialized) return;
     const cur = state.queue[state.index] ?? null;
     const prevCur = prev.queue[prev.index] ?? null;
 
@@ -1137,110 +1123,8 @@ export function getMeasuredPositionSec(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : 0;
 }
 
-export async function silenceAudio(): Promise<void> {
-  loadSeq += 1;
-  loadingTask = null;
-  transitionToken += 1;
-  pendingSeek = 0;
-  armed = null;
-  failedBlend = null;
-  loadedId = null;
-  mainPlaying = false;
-  historyForId = null;
-  deckUri.A = null;
-  deckUri.B = null;
-  deckPos.A = 0;
-  deckPos.B = 0;
-  deckDur.A = 0;
-  deckDur.B = 0;
-  deckEnded.A = false;
-  deckEnded.B = false;
-  stopPpRamp();
-  abortFade(false);
-  disarmSilenceTail();
-  flushAccum("stop");
-  if (!initialized) return;
-  const stopResults = Promise.allSettled([stopNativeDeck("A"), stopNativeDeck("B")]);
-  let timeout: ReturnType<typeof setTimeout> | null = null;
-  const result = await Promise.race([
-    stopResults.then((value) => ({ kind: "stopped" as const, value })),
-    new Promise<{ kind: "timeout" }>((resolve) => {
-      timeout = setTimeout(() => resolve({ kind: "timeout" }), PLAYBACK_AUDIO_STOP_TIMEOUT_MS);
-    }),
-  ]);
-  if (timeout) clearTimeout(timeout);
-  if (result.kind === "timeout") {
-    void Promise.allSettled([
-      pauseNativeDeck("A"), pauseNativeDeck("B"),
-      setNativeDeckVolume("A", 0), setNativeDeckVolume("B", 0),
-    ]);
-    throw Object.assign(new Error("PLAYBACK_AUDIO_TIMEOUT"), { code: "PLAYBACK_AUDIO_TIMEOUT" });
-  }
-  const failed = result.value.find((stop): stop is PromiseRejectedResult => stop.status === "rejected");
-  if (failed) throw new Error("PLAYBACK_AUDIO_FAILED", { cause: failed.reason });
-  void updateNativeNowPlaying(null, false, 0).catch((error: unknown) => {
-    console.warn("[Gaan] Could not clear native now-playing metadata after stopping audio:", error);
-  });
-}
-
-export async function syncPlaybackAudio(track: Track | null, playing: boolean): Promise<void> {
-  if (!initialized || !playbackAudioAllowed()) {
-    if (usePlayer.getState().buffering) usePlayer.getState()._setBuffering(false);
-    return;
-  }
-  if (!track) {
-    await silenceAudio();
-    usePlayer.getState()._setBuffering(false);
-    return;
-  }
-  if (loadingTask && loadingTask.id === track.id) {
-    await loadingTask.promise;
-  }
-  if (!initialized || !playbackAudioAllowed()) {
-    if (usePlayer.getState().buffering) usePlayer.getState()._setBuffering(false);
-    return;
-  }
-  if (loadedId !== track.id || !deckUri[mainDeck]) {
-    await loadTrack(track, playing);
-  }
-  if (!initialized || !playbackAudioAllowed() || loadedId !== track.id || !deckUri[mainDeck]) {
-    if (usePlayer.getState().buffering && !loadingTask) usePlayer.getState()._setBuffering(false);
-    return;
-  }
-
-  const desiredPos = Math.max(0, usePlayer.getState().position);
-  if (Math.abs(deckPos[mainDeck] - desiredPos) > 1.2) {
-    deckPos[mainDeck] = desiredPos;
-    await seekNativeDeck(mainDeck, desiredPos);
-  }
-  applySpeed();
-  refreshVolumes();
-  if (playing) {
-    if (!mainPlaying) {
-      if (!fade) {
-        stopPpRamp();
-        applyDeckVolumes(1, 0);
-      }
-      await playNativeDeck(mainDeck);
-      onStartedPlaying(track);
-      updateMediaSession(track, true, deckPos[mainDeck]);
-      const trim = silenceEdges(track.id);
-      if (trim && trim.tail > 0.05) armSilenceTail(trim.tail);
-    } else if (usePlayer.getState().buffering) {
-      usePlayer.getState()._setBuffering(false);
-    }
-  } else {
-    mainPlaying = false;
-    if (usePlayer.getState().buffering) usePlayer.getState()._setBuffering(false);
-    stopPpRamp();
-    await pauseNativeDeck(mainDeck);
-    updateMediaSession(track, false, deckPos[mainDeck]);
-  }
-}
-
 export function engineBoot(): void {
   initAudioEngine();
-  if (!playbackAudioAllowed()) return;
   const state = usePlayer.getState();
   const cur = state.queue[state.index] ?? null;
   if (cur) void loadTrack(cur, false);

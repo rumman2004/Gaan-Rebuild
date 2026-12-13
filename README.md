@@ -17,7 +17,7 @@
 - **Native Dual-Deck Audio DSP (`modules/gaan-audio/`)** — Custom Kotlin & Swift audio engine supporting dual-deck crossfade, a 10-band equalizer with auto-headroom limiting, 32-band real-time FFT spectrum analysis, pitch-preserving playback speed (`0.5x–2.0x`), skip silence, and native lockscreen/notification media controls.
 - **Synchronized Lyrics & Offsets** — Real-time synced lyrics with per-track timing offset adjustments and dedicated fullscreen lyrics view.
 - **Responsive Phone & Tablet Layouts** — Phone mode (`< 768px`) pairs a compact 4-tab bar and swipe-down Now Playing sheet with a lightweight queue popup; Tablet mode (`>= 768px`) opens a persistent 3-pane workspace with sidebar library navigation and collapsible right rail.
-- **Cloud Sync, Rooms & Spotify Import** — Optional Supabase-backed accounts, device playback handoff, Listen-Together Rooms, and public Spotify playlist matching/import.
+- **Cloud Sync, Rooms & Spotify Import** — Optional Supabase-backed account library/settings sync (with independent playback on each device), Listen-Together Rooms, and public Spotify playlist matching/import.
 - **Offline Downloads & Replay Stats** — Save tracks for offline playback, track listening streaks and top artists/songs, and export 1080×1920 Replay story cards.
 - **Custom Designer Themes** — Switch between **System**, **Dark**, **Light**, **Olive**, and **Pookie** palettes with dynamic album-cover accents.
 
@@ -42,7 +42,7 @@ Prebuilt installers are published on **[GitHub Releases](https://github.com/rumm
   - **Android (Kotlin)**: Dual Media3 `ExoPlayer` decks, `DynamicsProcessing` 10-band EQ + post-EQ limiter, `Visualizer` 32-band FFT, `GaanPlaybackService` foreground media notification (`MediaSessionCompat`), audio output routing, `MediaMetadataRetriever` metadata/artwork extraction, and `CookieManager` bridge.
   - **iOS (Swift)**: Dual `AVPlayer` decks with `MTAudioProcessingTap` DSP (`AVAudioUnitEQ`, soft limiter, `vDSP` 32-band FFT), `MPNowPlayingInfoCenter` / `MPRemoteCommandCenter` controls, `AVRoutePickerView` AirPlay sheet, `AVAsset` tag extraction, and `WKWebsiteDataStore` bridge.
 
-> For internal migration notes and live-contract verification boundaries, see [MOBILE_HANDOFF.md](MOBILE_HANDOFF.md), [MOBILE_PLAN.md](MOBILE_PLAN.md), and [MOBILE_TEST_CHECKLIST.md](MOBILE_TEST_CHECKLIST.md).
+> For migration and feature parity details, see [COMPONENTS.md](COMPONENTS.md), [MIGRATION_NOTES.md](MIGRATION_NOTES.md), [PARITY_CHECKLIST.md](PARITY_CHECKLIST.md), and [PROGRESS.md](PROGRESS.md).
 
 ---
 

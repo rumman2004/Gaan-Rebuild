@@ -40,16 +40,10 @@ let currentSession: Session | null = null;
 let freshInstall = false;
 let carriedName: string | null = null;
 const authListeners = new Set<(info: SessionInfo) => void>();
-const playbackAuthListeners = new Set<(event: AuthChangeEvent, session: Session | null) => void>();
 
 export function onAuthChanged(cb: (info: SessionInfo) => void): () => void {
   authListeners.add(cb);
   return () => authListeners.delete(cb);
-}
-
-export function onPlaybackAuthChanged(cb: (event: AuthChangeEvent, session: Session | null) => void): () => void {
-  playbackAuthListeners.add(cb);
-  return () => playbackAuthListeners.delete(cb);
 }
 
 function emitAuthChanged(): void {
@@ -78,16 +72,9 @@ export function getSupabaseClient(): SupabaseClient | null {
       flowType: "pkce",
     },
   });
-  client.auth.onAuthStateChange((event, session) => {
+  client.auth.onAuthStateChange((_event, session) => {
     currentSession = session;
     void persistSession(session);
-    for (const listener of playbackAuthListeners) {
-      try {
-        listener(event, session);
-      } catch (error) {
-        console.error("[Gaan] Playback auth listener failed:", error);
-      }
-    }
   });
   return client;
 }

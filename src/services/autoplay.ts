@@ -11,7 +11,6 @@ import { useUI } from "../store/ui";
 import type { RadioPage, Track } from "../types";
 import { artistKey, pickSuggestions, recordingKey, type RadioCandidate } from "../utils/radioFilter";
 import { getHome, getRadio } from "./musicService";
-import { playbackAudioAllowed } from "./playbackSync/audioGate";
 import { readData, writeData } from "./storage";
 
 const LOW_WATER = 5;
@@ -49,7 +48,7 @@ function addKeys(tracks: readonly Track[], ids: Set<string>, keys: Set<string>):
 
 function wantsMore(): boolean {
   const p = usePlayer.getState();
-  if (!playbackAudioAllowed() || !useSettings.getState().autoplay || inRoom() || p.repeat !== "off") return false;
+  if (!useSettings.getState().autoplay || inRoom() || p.repeat !== "off") return false;
   const newest = p.queue[p.queue.length - 1];
   if (!isRadioSeed(newest?.id) || newest?.episode) return false;
   if (p.awaitingAutoplay) return true;
