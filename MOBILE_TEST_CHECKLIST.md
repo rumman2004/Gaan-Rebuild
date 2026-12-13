@@ -36,7 +36,7 @@ Run on Windows (`D:\Rumman Ahmed\Projects\depolyed\Gaan IOS`) with offline/simul
 
 ## 2. Live Backend & Cross-Device Checklist (`NOT RUN`)
 
-Execute with dedicated QA accounts (Account A & Account B) and real public project keys (`EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`) only after desktop `LIVE_TEST_RUNBOOK.md` passes. Record `PASS`, `FAIL`, `BLOCKED`, or `NOT RUN` with exact observations.
+Execute with dedicated QA accounts (Account A & Account B) and the shared public project keys (`GAAN_SUPABASE_URL`, `GAAN_SUPABASE_KEY`) only after desktop `LIVE_TEST_RUNBOOK.md` passes. Record `PASS`, `FAIL`, `BLOCKED`, or `NOT RUN` with exact observations.
 
 | # | Scenario | Platform | Result | Expected Verification Criteria |
 | --- | --- | --- | --- | --- |

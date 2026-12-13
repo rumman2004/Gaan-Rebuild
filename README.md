@@ -57,8 +57,8 @@ Configure under **Settings -> Secrets and variables -> Actions**:
 | Secret | Required | Description |
 |---|---|---|
 | `ENV_FILE` | Alternative to individual keys | Full `.env` contents (see [`.env.example`](.env.example)) |
-| `EXPO_PUBLIC_SUPABASE_URL` *(or `GAAN_SUPABASE_URL`)* | Yes (if not using `ENV_FILE`) | Supabase project URL for auth, sync, and Rooms |
-| `EXPO_PUBLIC_SUPABASE_ANON_KEY` *(or `GAAN_SUPABASE_KEY`)* | Yes (if not using `ENV_FILE`) | Supabase publishable/anon key |
+| `GAAN_SUPABASE_URL` | Yes (if not using `ENV_FILE`) | Supabase project URL for auth, sync, and Rooms |
+| `GAAN_SUPABASE_KEY` | Yes (if not using `ENV_FILE`) | Supabase publishable/anon key |
 | `GAAN_YOUTUBE_API_KEY` | Optional | Optional build-time PO-token key |
 | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Optional | Release keystore signing for Android (falls back to Expo debug signing when omitted) |
 
@@ -76,7 +76,9 @@ Configure under **Settings -> Secrets and variables -> Actions**:
 npm install
 cp .env.example .env
 ```
-Populate `.env` with your Supabase keys (or leave empty for guest/offline & local playback mode). Never commit `.env`.
+Populate `.env` with `GAAN_SUPABASE_URL` and `GAAN_SUPABASE_KEY`. The app refuses to start when either is missing or targets another Supabase project. Never commit `.env`.
+
+The desktop and mobile apps share the same Supabase project and contract. The canonical backend map and contract-check instructions are in the [desktop BACKEND.md](https://github.com/rumman2004/Gaan-Desktop/blob/main/BACKEND.md).
 
 ### Prebuild & Run
 Because `modules/gaan-audio` is a custom Kotlin + Swift Expo module, generate the native folders before native builds:

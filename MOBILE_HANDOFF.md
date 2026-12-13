@@ -105,7 +105,7 @@ retention deletions can be reversed without a backup.
 
 ### Authentication, identities and request envelope
 
-One endpoint: `POST <SUPABASE_URL>/rest/v1/rpc/playback_request` (or
+One endpoint: `POST <GAAN_SUPABASE_URL>/rest/v1/rpc/playback_request` (or
 `existingSupabaseClient.rpc("playback_request", envelope)`). Use the existing
 anon/publishable API key plus `Authorization: Bearer <user-access-token>`.
 Every request requires a valid, unexpired user JWT with `session_id` referring

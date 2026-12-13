@@ -20,7 +20,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as SplashScreen from "expo-splash-screen";
@@ -64,6 +64,7 @@ import {
   isIncomingAudioLink,
 } from "./src/services/localLibrary";
 import { finishGoogleSignIn, sessionInfoSync } from "./src/services/auth";
+import { verifySupabaseProject } from "./src/utils/config";
 
 /* Keep the native splash on screen until we explicitly hide it */
 SplashScreen.preventAutoHideAsync().catch(() => {/* already hidden */});
@@ -127,16 +128,26 @@ function useDeepLinks() {
 
 /* ─── bootstrap ─────────────────────────────────────────────────────────── */
 
-function useBootstrap(onReady: () => void) {
+function useBootstrap(onReady: () => void, onFatal: (message: string) => void) {
   const ranRef = useRef(false);
 
   useEffect(() => {
     if (ranRef.current) return;
     ranRef.current = true;
 
-    const cleanups: Array<() => void> = [];
+    const cleanups: (() => void)[] = [];
 
     (async () => {
+      try {
+        await verifySupabaseProject();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "GAAN could not start.";
+        console.error("[Gaan] Supabase startup check failed:", message);
+        onFatal(message);
+        onReady();
+        return;
+      }
+
       try {
         // 1. Owner / storage must be first
         await initializeOwner();
@@ -169,7 +180,6 @@ function useBootstrap(onReady: () => void) {
         initAutoplay();
         await checkInitialAudioFileLaunch();
       } catch (err) {
-        // Boot errors are logged but must not crash the UI
         console.error("[Gaan] Bootstrap error:", err);
       } finally {
         onReady();
@@ -194,17 +204,28 @@ function OnboardingGate({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function StartupFailure({ message }: { message: string }) {
+  return (
+    <View style={styles.startupFailure}>
+      <Text style={styles.startupFailureTitle}>GAAN could not connect</Text>
+      <Text style={styles.startupFailureText}>{message}</Text>
+      <Text style={styles.startupFailureText}>Check GAAN_SUPABASE_URL and GAAN_SUPABASE_KEY, then restart the app.</Text>
+    </View>
+  );
+}
+
 /* ─── inner app ─────────────────────────────────────────────────────────── */
 
 function Inner() {
   const [booted, setBooted] = useState(false);
+  const [startupError, setStartupError] = useState<string | null>(null);
   const [introDone, setIntroDone] = useState(false);
   const splashHiddenRef = useRef(false);
   const session = useSession();
   const theme = useTheme();
 
   const handleReady = useCallback(() => setBooted(true), []);
-  useBootstrap(handleReady);
+  useBootstrap(handleReady, setStartupError);
   useDeepLinks();
   useHardwareKeyboard();
 
@@ -240,6 +261,8 @@ function Inner() {
       hideSplash();
     }
   }, [booted, session.loaded, hideSplash]);
+
+  if (startupError) return <StartupFailure message={startupError} />;
 
   return (
     <View style={[styles.fill, { backgroundColor: theme.base }]} onLayout={handleRootLayout}>
@@ -292,4 +315,7 @@ export default function App() {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  startupFailure: { flex: 1, justifyContent: "center", padding: 32, backgroundColor: "#000000" },
+  startupFailureTitle: { color: "#ffffff", fontSize: 22, fontWeight: "700", marginBottom: 12 },
+  startupFailureText: { color: "#dddddd", fontSize: 15, lineHeight: 22, marginBottom: 8 },
 });

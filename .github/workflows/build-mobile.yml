@@ -5,8 +5,8 @@
 # - workflow_dispatch: manual trigger from Actions tab (`platforms`: both/android/ios, optional `tag` for release).
 # Required GitHub Actions Secrets (Settings -> Secrets and variables -> Actions):
 #   Option A (individual secrets matching .env.example):
-#     EXPO_PUBLIC_SUPABASE_URL       (or GAAN_SUPABASE_URL)
-#     EXPO_PUBLIC_SUPABASE_ANON_KEY  (or GAAN_SUPABASE_KEY)
+#   GAAN_SUPABASE_URL
+#   GAAN_SUPABASE_KEY
 #     GAAN_YOUTUBE_API_KEY           (optional)
 #   Option B (single raw .env file secret):
 #     ENV_FILE                       (full .env contents; individual secrets act as overrides/fallbacks)
@@ -112,8 +112,6 @@ jobs:
       - name: Configure .env from GitHub Secrets
         env:
           SECRET_ENV_FILE: ${{ secrets.ENV_FILE }}
-          SECRET_EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
-          SECRET_EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
           SECRET_GAAN_SUPABASE_URL: ${{ secrets.GAAN_SUPABASE_URL }}
           SECRET_GAAN_SUPABASE_KEY: ${{ secrets.GAAN_SUPABASE_KEY }}
           SECRET_GAAN_YOUTUBE_API_KEY: ${{ secrets.GAAN_YOUTUBE_API_KEY }}
@@ -232,8 +230,6 @@ jobs:
       - name: Configure .env from GitHub Secrets
         env:
           SECRET_ENV_FILE: ${{ secrets.ENV_FILE }}
-          SECRET_EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
-          SECRET_EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
           SECRET_GAAN_SUPABASE_URL: ${{ secrets.GAAN_SUPABASE_URL }}
           SECRET_GAAN_SUPABASE_KEY: ${{ secrets.GAAN_SUPABASE_KEY }}
           SECRET_GAAN_YOUTUBE_API_KEY: ${{ secrets.GAAN_YOUTUBE_API_KEY }}

@@ -1,7 +1,7 @@
 /**
  * Writes `.env` and exports variables to `$GITHUB_ENV` for CI builds.
- * Supports either a full `SECRET_ENV_FILE` (.env secret) or individual
- * GitHub Actions secrets (`EXPO_PUBLIC_SUPABASE_*` / `GAAN_SUPABASE_*`).
+ * Supports either a full `SECRET_ENV_FILE` (.env secret) or the shared
+ * GitHub Actions secrets (`GAAN_SUPABASE_URL` / `GAAN_SUPABASE_KEY`).
  */
 import fs from "node:fs";
 
@@ -25,25 +25,24 @@ if (rawEnv.trim()) {
 const pick = (...vals) => vals.find((v) => typeof v === "string" && v.trim().length > 0)?.trim() || "";
 
 const sbUrl = pick(
-  process.env.SECRET_EXPO_PUBLIC_SUPABASE_URL,
   process.env.SECRET_GAAN_SUPABASE_URL,
-  vars.EXPO_PUBLIC_SUPABASE_URL,
   vars.GAAN_SUPABASE_URL
 );
 const sbKey = pick(
-  process.env.SECRET_EXPO_PUBLIC_SUPABASE_ANON_KEY,
   process.env.SECRET_GAAN_SUPABASE_KEY,
-  vars.EXPO_PUBLIC_SUPABASE_ANON_KEY,
   vars.GAAN_SUPABASE_KEY
 );
 const ytKey = pick(process.env.SECRET_GAAN_YOUTUBE_API_KEY, vars.GAAN_YOUTUBE_API_KEY);
 
+// Keep CI output aligned with the desktop/mobile shared contract even when an
+// old ENV_FILE still contains the former Expo-specific aliases.
+delete vars.EXPO_PUBLIC_SUPABASE_URL;
+delete vars.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+
 if (sbUrl) {
-  vars.EXPO_PUBLIC_SUPABASE_URL = sbUrl;
   vars.GAAN_SUPABASE_URL = sbUrl;
 }
 if (sbKey) {
-  vars.EXPO_PUBLIC_SUPABASE_ANON_KEY = sbKey;
   vars.GAAN_SUPABASE_KEY = sbKey;
 }
 if (ytKey) {
@@ -54,10 +53,10 @@ for (const val of Object.values(vars)) {
   if (val) console.log(`::add-mask::${val}`);
 }
 
-if (!vars.EXPO_PUBLIC_SUPABASE_URL || !vars.EXPO_PUBLIC_SUPABASE_ANON_KEY) {
+if (!vars.GAAN_SUPABASE_URL || !vars.GAAN_SUPABASE_KEY) {
   console.error(
-    "::error::Missing Supabase configuration. Add EXPO_PUBLIC_SUPABASE_URL & EXPO_PUBLIC_SUPABASE_ANON_KEY " +
-      "(or GAAN_SUPABASE_URL & GAAN_SUPABASE_KEY, or ENV_FILE) to GitHub repository secrets."
+    "::error::Missing Supabase configuration. Add GAAN_SUPABASE_URL & GAAN_SUPABASE_KEY " +
+      "(or ENV_FILE) to GitHub repository secrets."
   );
   process.exit(1);
 }

@@ -96,7 +96,7 @@ function requireSupabase(): SupabaseClient {
   const c = getSupabaseClient();
   if (!c) {
     throw new Error(
-      "Accounts are unavailable — set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in .env."
+      "Accounts are unavailable — set GAAN_SUPABASE_URL and GAAN_SUPABASE_KEY in .env."
     );
   }
   return c;

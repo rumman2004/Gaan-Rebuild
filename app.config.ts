@@ -72,8 +72,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     "./plugins/withGaanMedia",
   ],
   extra: {
-    supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL || process.env.GAAN_SUPABASE_URL || "",
-    supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || process.env.GAAN_SUPABASE_KEY || "",
+    supabaseUrl: process.env.GAAN_SUPABASE_URL || "",
+    supabaseAnonKey: process.env.GAAN_SUPABASE_KEY || "",
     youtubePoTokenApiKey: process.env.GAAN_YOUTUBE_API_KEY || "",
   },
 });
