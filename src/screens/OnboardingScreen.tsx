@@ -187,7 +187,10 @@ export function OnboardingScreen({ initial = "choose" }: { initial?: OnboardingS
         return;
       }
       go("restoring");
-      await sync.syncNow().catch(() => undefined);
+      await Promise.race([
+        sync.syncNow().catch(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, 4000)),
+      ]);
       await useSession.getState().refresh();
     } catch (err) {
       setError(errorMessage(err, "Google sign-in couldn't complete."));
@@ -220,7 +223,10 @@ export function OnboardingScreen({ initial = "choose" }: { initial?: OnboardingS
       } else {
         await auth.signIn(username.trim(), password);
         go("restoring");
-        await sync.syncNow().catch(() => undefined);
+        await Promise.race([
+          sync.syncNow().catch(() => undefined),
+          new Promise<void>((resolve) => setTimeout(resolve, 4000)),
+        ]);
       }
       await useSession.getState().refresh();
     } catch (err) {

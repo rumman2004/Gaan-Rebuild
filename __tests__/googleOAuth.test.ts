@@ -1,5 +1,6 @@
 import * as WebBrowser from "expo-web-browser";
 import * as auth from "../src/services/auth";
+import { getSecret, setSecret } from "../src/services/secure";
 
 const mockAuthState = {
   exchangeCount: 0,
@@ -94,5 +95,25 @@ describe("mobile Google OAuth single-flight & deep-link recovery", () => {
     } as never);
 
     await expect(auth.signInGoogle()).rejects.toThrow("Bad OAuth callback URL");
+  });
+
+  test("serializes concurrent chunked SecureStore token writes and recovers Android dismiss up to 1500ms", async () => {
+    const bigA = "A".repeat(4200);
+    const bigB = "B".repeat(2500);
+    await Promise.all([setSecret("supabase_session", bigA), setSecret("supabase_session", bigB)]);
+    expect(await getSecret("supabase_session")).toBe(bigB);
+
+    jest.spyOn(WebBrowser, "openAuthSessionAsync").mockImplementationOnce(async () => {
+      setTimeout(() => {
+        void auth.handleGoogleCallbackUrl("gaan://oauth/callback?code=pkce-code-slow");
+      }, 750);
+      return { type: "dismiss" } as never;
+    });
+
+    const info = await auth.signInGoogle();
+    expect(info.mode).toBe("account");
+    expect(info.needsUsername).toBeFalsy();
+    expect(info.isNewAccount).toBe(false);
+    expect(mockAuthState.exchangeCount).toBe(1);
   });
 });

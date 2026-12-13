@@ -167,11 +167,16 @@ export async function initAuth(): Promise<SessionInfo> {
       try {
         const parsed = JSON.parse(raw) as { access_token?: string; refresh_token?: string };
         if (parsed.access_token && parsed.refresh_token) {
-          const { data } = await c.auth.setSession({
-            access_token: parsed.access_token,
-            refresh_token: parsed.refresh_token,
-          });
-          currentSession = data.session;
+          if (
+            currentSession?.access_token !== parsed.access_token ||
+            currentSession?.refresh_token !== parsed.refresh_token
+          ) {
+            const { data } = await c.auth.setSession({
+              access_token: parsed.access_token,
+              refresh_token: parsed.refresh_token,
+            });
+            currentSession = data.session;
+          }
         }
       } catch {
         await deleteSecret(AUTH_SECRET_KEY);
@@ -539,7 +544,13 @@ export async function signInGoogle(): Promise<SessionInfo> {
   });
 
   try {
+    if (__DEV__) {
+      console.log("[GaanAuth] signInGoogle start:", redirectUri);
+    }
     const res = await WebBrowser.openAuthSessionAsync(data.url, redirectUri);
+    if (__DEV__) {
+      console.log("[GaanAuth] openAuthSessionAsync result:", res.type);
+    }
     if (res.type === "success" && res.url) {
       const { code, errorDescription } = parseOAuthCallbackParams(res.url);
       if (!code) {
@@ -557,7 +568,7 @@ export async function signInGoogle(): Promise<SessionInfo> {
 
     const delivered = await Promise.race<SessionInfo | null>([
       deepLinkPromise,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 600)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
     ]);
     if (delivered) return delivered;
 
