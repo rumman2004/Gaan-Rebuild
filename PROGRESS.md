@@ -7,6 +7,8 @@ Multi-device playback sync has been removed from Mobile and Desktop (`SYNC_REMOV
 - Removed unused sync-only packages (`@react-native-community/netinfo`, `expo-application`, `expo-crypto`).
 - Added independent per-device recommendation play-outcome logging (`classifyPlayOutcome`, `emitPlayOutcome`, `createClientEventId`) in `src/services/playbackEvents.ts` and `src/services/audio.ts` (`completed` >= 80%, `skipped_early` < 30s, ignored < 5s, idempotent by `clientEventId`).
 - Added offline verification in `__tests__/localPlaybackNoSync.test.ts`.
+- Added profile pictures (`src/utils/avatar.ts`, `src/utils/avatarImage.ts` via `expo-image-picker` gallery/camera permissions + `expo-image-manipulator` 512x512 JPEG `< 2 MB` + EXIF strip, `src/components/AvatarCropModal.tsx`, `src/services/auth.ts` `uploadAvatar`/`removeAvatar`/`syncProfileAvatar`, `src/store/session.ts`, `src/services/syncRestore.ts`), cached avatar display via `expo-image` across TopBar, Home `GreetingHeaderSection`, Settings > Account, and Rooms member rows (`src/utils/roomSync.ts`, `src/components/RoomPanel.tsx`), and unit tests in `__tests__/profileAvatar.test.ts`.
+- Added `PARITY.md`, `BACKEND_CHANGES.md` (identical across Desktop and Mobile), and `LIVE_VERIFICATION_RUNBOOK.md`. Migrations `0010` and `0011` live in Desktop `supabase/migrations/` and remain unapplied pending user approval.
 
 ---
 
