@@ -6,7 +6,7 @@
 import "react-native-url-polyfill/auto";
 import "../utils/installWebCrypto";
 import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
-import Constants from "expo-constants";
+import Constants, { ExecutionEnvironment } from "expo-constants";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import type { AuthMode, SessionInfo } from "../types";
@@ -490,9 +490,9 @@ function parseOAuthCallbackParams(url: string): OAuthCallbackParams {
 }
 
 function resolveGoogleRedirectUri(): string {
-  const isExpoGo = Boolean(Constants.expoGoConfig);
+  const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
   if (isExpoGo) {
-    const expoGoUrl = Linking.createURL("oauth/callback");
+    const expoGoUrl = Linking.createURL("oauth/callback", { scheme: "gaan" });
     if (expoGoUrl) return expoGoUrl;
   }
   return OAUTH_REDIRECT;

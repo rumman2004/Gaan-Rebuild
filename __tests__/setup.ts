@@ -158,7 +158,13 @@ jest.mock("expo-web-browser", () => ({
 
 jest.mock("expo-constants", () => ({
   __esModule: true,
+  ExecutionEnvironment: {
+    Bare: "bare",
+    Standalone: "standalone",
+    StoreClient: "storeClient",
+  },
   default: {
+    executionEnvironment: "bare",
     expoConfig: {
       version: "1.31",
       extra: {},
@@ -171,7 +177,7 @@ jest.mock("expo-document-picker", () => ({
 }));
 
 jest.mock("expo-linking", () => ({
-  createURL: jest.fn((p: string) => `gaan://${p}`),
+  createURL: jest.fn((p: string, opts?: { scheme?: string }) => `${opts?.scheme ?? "gaan"}://${p}`),
   openURL: jest.fn(async () => true),
   getInitialURL: jest.fn(async () => null),
   addEventListener: jest.fn(() => ({ remove: jest.fn() })),

@@ -1,3 +1,5 @@
+import Constants, { ExecutionEnvironment } from "expo-constants";
+import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import * as auth from "../src/services/auth";
 import { getSecret, setSecret } from "../src/services/secure";
@@ -115,5 +117,25 @@ describe("mobile Google OAuth single-flight & deep-link recovery", () => {
     expect(info.needsUsername).toBeFalsy();
     expect(info.isNewAccount).toBe(false);
     expect(mockAuthState.exchangeCount).toBe(1);
+  });
+
+  test("passes preferred scheme 'gaan' to Linking.createURL when resolving Expo Go redirect URI", async () => {
+    const createUrlSpy = jest.spyOn(Linking, "createURL");
+    const mutableConstants = Constants as unknown as { executionEnvironment?: string };
+    const prevEnv = mutableConstants.executionEnvironment;
+    mutableConstants.executionEnvironment = ExecutionEnvironment.StoreClient;
+    jest.spyOn(WebBrowser, "openAuthSessionAsync").mockResolvedValueOnce({
+      type: "success",
+      url: "gaan://oauth/callback?code=pkce-code-scheme",
+    } as never);
+
+    try {
+      const info = await auth.signInGoogle();
+      expect(info.mode).toBe("account");
+      expect(createUrlSpy).toHaveBeenCalledWith("oauth/callback", { scheme: "gaan" });
+    } finally {
+      mutableConstants.executionEnvironment = prevEnv;
+      createUrlSpy.mockRestore();
+    }
   });
 });
