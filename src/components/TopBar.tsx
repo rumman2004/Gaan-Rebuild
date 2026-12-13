@@ -19,12 +19,15 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronLeft, ChevronRight, RefreshCw, Search, Settings, User } from "lucide-react-native";
 import { useUI } from "../store/ui";
 import { useSession, shownName } from "../store/session";
 import { reloadHomeFeed } from "../services/recs/feed";
 import { TOUCH_TARGET_MIN, useTheme } from "../theme";
+import { avatarPublicUrl } from "../utils/avatar";
+import { SUPABASE_PROJECT_REF, SUPABASE_URL } from "../utils/config";
 import { BrandLogo, BrandWordmark } from "./BrandMark";
 import { StreakChip } from "./Streak";
 
@@ -35,6 +38,14 @@ function AvatarButton({ onPress, active }: { onPress: () => void; active: boolea
   const session = useSession();
   const name = shownName(session);
   const letter = name ? name[0]!.toUpperCase() : session.mode === "account" ? "A" : null;
+  const [imgFailed, setImgFailed] = React.useState(false);
+  const avatarUrl = session.mode === "account"
+    ? avatarPublicUrl(SUPABASE_URL || `https://${SUPABASE_PROJECT_REF}.supabase.co`, session.avatarPath, session.avatarUpdatedAt)
+    : null;
+
+  React.useEffect(() => {
+    setImgFailed(false);
+  }, [avatarUrl]);
 
   return (
     <Pressable
@@ -45,13 +56,22 @@ function AvatarButton({ onPress, active }: { onPress: () => void; active: boolea
           backgroundColor: active ? theme.accent : theme.elevated,
           borderColor: active ? theme.accent : theme.hairlineColor,
           opacity: pressed ? 0.72 : 1,
+          overflow: "hidden",
         },
       ]}
       accessibilityRole="button"
       accessibilityLabel={session.mode === "account" ? "Account profile" : "Sign in or account"}
       hitSlop={4}
     >
-      {letter ? (
+      {avatarUrl && !imgFailed ? (
+        <Image
+          source={{ uri: avatarUrl }}
+          cachePolicy="memory-disk"
+          contentFit="cover"
+          onError={() => setImgFailed(true)}
+          style={{ width: "100%", height: "100%" }}
+        />
+      ) : letter ? (
         <Text style={[styles.avatarLetter, { color: active ? theme.onPrimary : theme.inkHi }]}>
           {letter}
         </Text>

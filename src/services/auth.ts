@@ -4,10 +4,11 @@
  * + gaan://oauth/callback, guest mode, display names, and Keystore/Keychain token sealing.
  */
 import "react-native-url-polyfill/auto";
-import { createClient, type AuthChangeEvent, type Session, type SupabaseClient } from "@supabase/supabase-js";
+import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import type { AuthMode, SessionInfo } from "../types";
+import { AVATAR_BUCKET, AVATAR_MAX_BYTES, avatarObjectPath, isValidAvatarPath, type AvatarUploadMime } from "../utils/avatar";
 import {
   DISPLAY_NAME_MAX,
   displayNameProblem,
@@ -28,6 +29,8 @@ export interface LocalProfile {
   username?: string;
   pendingUsername?: boolean;
   displayName?: string;
+  avatarPath?: string | null;
+  avatarUpdatedAt?: string | null;
   displayNamePending?: boolean;
   suggestedDisplayName?: string;
   deviceId: string;
@@ -130,6 +133,8 @@ async function accountProfile(userId: string, patch: Partial<LocalProfile>): Pro
     username: patch.username ?? (sameAccount ? cur.username : undefined),
     pendingUsername: patch.pendingUsername ?? (sameAccount ? cur.pendingUsername : false),
     displayName: patch.displayName ?? (sameAccount ? cur.displayName : undefined),
+    avatarPath: patch.avatarPath ?? (sameAccount ? cur.avatarPath : undefined),
+    avatarUpdatedAt: patch.avatarUpdatedAt ?? (sameAccount ? cur.avatarUpdatedAt : undefined),
     displayNamePending: patch.displayNamePending ?? (sameAccount ? cur.displayNamePending : undefined),
     suggestedDisplayName: patch.suggestedDisplayName,
   });
@@ -143,6 +148,8 @@ export function sessionInfoSync(): SessionInfo {
     userId: p.mode === "account" ? p.userId ?? null : null,
     username: p.mode === "account" ? p.username ?? null : null,
     displayName: p.displayName ?? null,
+    avatarPath: p.mode === "account" ? p.avatarPath ?? null : null,
+    avatarUpdatedAt: p.mode === "account" ? p.avatarUpdatedAt ?? null : null,
     suggestedDisplayName: p.suggestedDisplayName,
     freshInstall,
     needsUsername: p.mode === "account" && p.pendingUsername === true,
@@ -252,12 +259,114 @@ export async function syncDisplayName(): Promise<boolean> {
       return false;
     }
     const remote = await fetchDisplayName(userId);
-    if ((remote ?? undefined) === profile.displayName) return false;
-    await patchAccount(userId, { displayName: remote ?? undefined });
+    let changed = false;
+    if ((remote ?? undefined) !== profile.displayName) {
+      await patchAccount(userId, { displayName: remote ?? undefined });
+      changed = true;
+    }
+    if (await syncProfileAvatar()) changed = true;
+    return changed;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchProfileAvatar(userId: string): Promise<{ avatarPath: string | null; avatarUpdatedAt: string | null }> {
+  const { data, error } = await requireSupabase()
+    .from("profiles")
+    .select("avatar_path, avatar_updated_at")
+    .eq("id", userId)
+    .maybeSingle();
+  if (error || !data) return { avatarPath: null, avatarUpdatedAt: null };
+  const row = data as { avatar_path?: unknown; avatar_updated_at?: unknown };
+  const avatarPath = typeof row.avatar_path === "string" && isValidAvatarPath(row.avatar_path, userId) ? row.avatar_path : null;
+  const avatarUpdatedAt = typeof row.avatar_updated_at === "string" ? row.avatar_updated_at : null;
+  return { avatarPath, avatarUpdatedAt };
+}
+
+export async function syncProfileAvatar(): Promise<boolean> {
+  const profile = readProfile();
+  const userId = authenticatedUserId();
+  if (profile?.mode !== "account" || !userId) return false;
+  try {
+    const remote = await fetchProfileAvatar(userId);
+    if ((remote.avatarPath ?? null) === (profile.avatarPath ?? null) &&
+        (remote.avatarUpdatedAt ?? null) === (profile.avatarUpdatedAt ?? null)) {
+      return false;
+    }
+    await patchAccount(userId, {
+      avatarPath: remote.avatarPath,
+      avatarUpdatedAt: remote.avatarUpdatedAt,
+    });
     return true;
   } catch {
     return false;
   }
+}
+
+export async function uploadAvatar(bytes: Uint8Array, contentType: AvatarUploadMime): Promise<SessionInfo> {
+  const profile = readProfile();
+  const userId = authenticatedUserId();
+  if (profile?.mode !== "account" || !userId) {
+    throw new Error("Sign in to upload a profile picture.");
+  }
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength <= 0 || bytes.byteLength > AVATAR_MAX_BYTES) {
+    throw new Error("Profile picture must be between 1 byte and 2 MB.");
+  }
+  if (contentType !== "image/jpeg" && contentType !== "image/webp") {
+    throw new Error("Profile picture must be JPEG or WebP.");
+  }
+
+  const ext = contentType === "image/webp" ? "webp" : "jpg";
+  const path = avatarObjectPath(userId, ext);
+  const c = requireSupabase();
+
+  const { error: uploadErr } = await c.storage.from(AVATAR_BUCKET).upload(path, bytes, {
+    contentType,
+    upsert: true,
+    cacheControl: "3600",
+  });
+  if (uploadErr) throw new Error(uploadErr.message || "Could not upload profile picture.");
+
+  const staleCandidates = ["jpg", "jpeg", "png", "webp"]
+    .map((candidate) => `${userId}/avatar.${candidate}`)
+    .filter((candidate) => candidate !== path);
+  if (profile.avatarPath && profile.avatarPath !== path && !staleCandidates.includes(profile.avatarPath)) {
+    staleCandidates.push(profile.avatarPath);
+  }
+  void c.storage.from(AVATAR_BUCKET).remove(staleCandidates).catch(() => undefined);
+
+  const { data: rpcData, error: rpcErr } = await c.rpc("set_my_avatar", { path });
+  if (rpcErr) throw new Error(rpcErr.message || "Could not save profile picture.");
+
+  const rec = (rpcData ?? {}) as { avatarPath?: unknown; avatarUpdatedAt?: unknown };
+  const avatarPath = typeof rec.avatarPath === "string" ? rec.avatarPath : path;
+  const avatarUpdatedAt = typeof rec.avatarUpdatedAt === "string" ? rec.avatarUpdatedAt : new Date().toISOString();
+  await patchAccount(userId, { avatarPath, avatarUpdatedAt });
+  return sessionInfoSync();
+}
+
+export async function removeAvatar(): Promise<SessionInfo> {
+  const profile = readProfile();
+  const userId = authenticatedUserId();
+  if (profile?.mode !== "account" || !userId) {
+    throw new Error("Sign in to remove your profile picture.");
+  }
+  const c = requireSupabase();
+  const candidates = ["jpg", "jpeg", "png", "webp"].map((ext) => `${userId}/avatar.${ext}`);
+  if (profile.avatarPath && !candidates.includes(profile.avatarPath)) {
+    candidates.push(profile.avatarPath);
+  }
+  const { error: rmErr } = await c.storage.from(AVATAR_BUCKET).remove(candidates);
+  if (rmErr) throw new Error(rmErr.message || "Could not delete profile picture.");
+
+  const { data: rpcData, error: rpcErr } = await c.rpc("clear_my_avatar");
+  if (rpcErr) throw new Error(rpcErr.message || "Could not clear profile picture.");
+
+  const rec = (rpcData ?? {}) as { avatarUpdatedAt?: unknown };
+  const avatarUpdatedAt = typeof rec.avatarUpdatedAt === "string" ? rec.avatarUpdatedAt : new Date().toISOString();
+  await patchAccount(userId, { avatarPath: null, avatarUpdatedAt });
+  return sessionInfoSync();
 }
 
 export async function usernameAvailable(username: string): Promise<boolean> {

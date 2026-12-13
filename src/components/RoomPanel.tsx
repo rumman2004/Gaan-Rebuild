@@ -2,6 +2,7 @@
  * Listen-Together Room Panel & Phone Bottom Sheet — ported from SOURCE src/components/RoomPanel.tsx.
  */
 import React, { useState } from "react";
+import { Image } from "expo-image";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -25,6 +26,8 @@ import { errorMessage } from "../store/spotify";
 import { useUI } from "../store/ui";
 import { RADII, TOUCH_TARGET_MIN, useTheme } from "../theme";
 import type { RoomView } from "../types";
+import { avatarPublicUrl } from "../utils/avatar";
+import { SUPABASE_PROJECT_REF, SUPABASE_URL } from "../utils/config";
 import { inviteLink, roomCodeIn } from "../utils/roomSync";
 import { Btn, Switch } from "./primitives";
 
@@ -158,12 +161,26 @@ function ActiveRoomView({ view }: { view: RoomView }) {
         {s.members.map((m) => {
           const away = now - m.lastSeenMs > AWAY_MS;
           const me = m.userId === view.me;
+          const memberUrl = avatarPublicUrl(
+            SUPABASE_URL || `https://${SUPABASE_PROJECT_REF}.supabase.co`,
+            m.avatarPath,
+            m.avatarUpdatedAt
+          );
           return (
             <View key={m.userId} style={styles.memberRow}>
-              <View style={[styles.avatar, { backgroundColor: theme.elevated, opacity: away ? 0.5 : 1 }]}>
-                <Text style={{ fontSize: 13.5, fontWeight: "800", color: theme.inkHi }}>
-                  {m.name.slice(0, 1).toUpperCase()}
-                </Text>
+              <View style={[styles.avatar, { backgroundColor: theme.elevated, opacity: away ? 0.5 : 1, overflow: "hidden" }]}>
+                {memberUrl ? (
+                  <Image
+                    source={{ uri: memberUrl }}
+                    cachePolicy="memory-disk"
+                    contentFit="cover"
+                    style={StyleSheet.absoluteFill}
+                  />
+                ) : (
+                  <Text style={{ fontSize: 13.5, fontWeight: "800", color: theme.inkHi }}>
+                    {m.name.slice(0, 1).toUpperCase()}
+                  </Text>
+                )}
               </View>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ fontSize: 14.5, fontWeight: "700", color: away ? theme.inkDim : theme.inkHi }} numberOfLines={1}>

@@ -106,7 +106,9 @@ export function roomState(v: unknown): RoomState | null {
         const userId = text(e?.userId, 64);
         const name = text(e?.name, 40);
         const lastSeenMs = finite(e?.lastSeenMs, 0, Number.MAX_SAFE_INTEGER) ?? 0;
-        return userId && name ? [{ userId, name, lastSeenMs }] : [];
+        const avatarPath = typeof e?.avatarPath === "string" && e.avatarPath.length <= 128 ? e.avatarPath : null;
+        const avatarUpdatedAt = finite(e?.avatarUpdatedAt, 0, Number.MAX_SAFE_INTEGER);
+        return userId && name ? [{ userId, name, lastSeenMs, avatarPath, avatarUpdatedAt }] : [];
       })
       .slice(0, 50),
     seq,

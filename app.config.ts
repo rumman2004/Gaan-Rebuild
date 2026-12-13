@@ -16,8 +16,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     supportsTablet: true,
     infoPlist: {
       UIBackgroundModes: ["audio"],
-      NSPhotoLibraryUsageDescription: "GAAN uses Photos access to save your GAAN Replay story cards and choose playlist covers.",
+      NSPhotoLibraryUsageDescription: "GAAN uses Photos access to save your GAAN Replay story cards, set your profile picture, and choose playlist covers.",
       NSPhotoLibraryAddUsageDescription: "GAAN saves generated 1080x1920 Replay Story images to your Photo Library.",
+      NSCameraUsageDescription: "GAAN uses the Camera when you choose to take a new profile photo.",
       NSAppleMusicUsageDescription: "GAAN allows you to organize and play local audio files on your device.",
       ITSAppUsesNonExemptEncryption: false,
     },
@@ -67,6 +68,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       "expo-document-picker",
       {
         iCloudContainerEnvironment: "Production",
+      },
+    ],
+    [
+      "expo-image-picker",
+      {
+        photosPermission: "Allow GAAN to access your Photos to choose a profile picture.",
+        cameraPermission: "Allow GAAN to use the Camera to take a profile picture.",
       },
     ],
     "./plugins/withGaanMedia",

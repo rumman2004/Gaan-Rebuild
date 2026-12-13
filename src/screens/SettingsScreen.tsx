@@ -15,6 +15,7 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -99,10 +100,15 @@ import { useUpdates, DOWNLOAD_PAGE } from "../services/updates";
 import { backupExport, backupImport } from "../services/backup";
 import { resetAllAppData } from "../services/storage";
 import {
+  removeAvatar,
   setDisplayName,
   setUsername as authSetUsername,
   signOut,
 } from "../services/auth";
+import { avatarPublicUrl } from "../utils/avatar";
+import { pickAvatarFromSource, type PickedAvatarAsset } from "../utils/avatarImage";
+import { SUPABASE_PROJECT_REF, SUPABASE_URL } from "../utils/config";
+import { AvatarCropModal } from "../components/AvatarCropModal";
 import { curateHomePicks } from "../services/aiHomeCurator";
 import { getLocalLibrary, pickAndAddFolder, scanLibrary } from "../services/localLibrary";
 import { wallCovers } from "../utils/collection";
@@ -484,6 +490,14 @@ function IdentityCard() {
 
   const signedIn = session.mode === "account";
   const name = shownName(session) ?? (signedIn ? "Account" : session.mode === "guest" ? "Guest" : "No account");
+  const avatarUrl = signedIn
+    ? avatarPublicUrl(SUPABASE_URL || `https://${SUPABASE_PROJECT_REF}.supabase.co`, session.avatarPath, session.avatarUpdatedAt)
+    : null;
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [avatarUrl]);
 
   const changeDisplayName = () => {
     openDialog({
@@ -575,9 +589,19 @@ function IdentityCard() {
       </View>
       <View style={s.idBody}>
         <View style={[s.idAvatar, { backgroundColor: theme.primary, borderColor: theme.surface }]}>
-          <Text style={[s.idAvatarLetter, { color: theme.onPrimary }]}>
-            {(name[0] ?? "G").toUpperCase()}
-          </Text>
+          {avatarUrl && !imgFailed ? (
+            <Image
+              source={{ uri: avatarUrl }}
+              cachePolicy="memory-disk"
+              contentFit="cover"
+              onError={() => setImgFailed(true)}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : (
+            <Text style={[s.idAvatarLetter, { color: theme.onPrimary }]}>
+              {(name[0] ?? "G").toUpperCase()}
+            </Text>
+          )}
         </View>
         <View style={s.idText}>
           <View style={s.idNameRow}>
@@ -643,12 +667,50 @@ function AccountPane() {
   const setMatchLanguage = useSettings((s) => s.setMatchLanguage);
   const navigate = useUI((s) => s.navigate);
   const [busy, setBusy] = useState(false);
+  const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
+  const [cropAsset, setCropAsset] = useState<PickedAvatarAsset | null>(null);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
 
   const run = async (fn: () => Promise<unknown>, done: string) => {
     setBusy(true);
     try { await fn(); toast(done, "success"); }
     catch (err) { toast(err instanceof Error ? err.message : "Failed", "error"); }
     finally { setBusy(false); }
+  };
+
+  const handlePickPhoto = async (source: "library" | "camera") => {
+    setAvatarError(null);
+    setBusy(true);
+    try {
+      const picked = await pickAvatarFromSource(source);
+      if (picked) setCropAsset(picked);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not open photo";
+      setAvatarError(msg);
+      toast(msg, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const choosePhotoSource = () => {
+    setSourcePickerOpen(true);
+  };
+
+  const handleRemovePhoto = async () => {
+    setAvatarError(null);
+    setBusy(true);
+    try {
+      await removeAvatar();
+      await useSession.getState().refresh();
+      toast("Profile picture removed", "success");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not remove photo";
+      setAvatarError(msg);
+      toast(msg, "error");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const signedIn = session.mode === "account";
@@ -668,6 +730,79 @@ function AccountPane() {
   return (
     <>
       <IdentityCard />
+
+      <Modal
+        visible={sourcePickerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSourcePickerOpen(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "center", alignItems: "center", padding: 20 }}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setSourcePickerOpen(false)} />
+          <View style={{ width: "100%", maxWidth: 320, borderRadius: RADII.xl, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.hairlineColor, backgroundColor: theme.panel, padding: 18, gap: 10 }}>
+            <Text style={{ fontSize: 16, fontWeight: "700", color: theme.inkHi }}>Change photo</Text>
+            <Text style={{ fontSize: 13, color: theme.inkDim, marginBottom: 4 }}>
+              Choose a photo source (cropped to 512×512 under 2 MB).
+            </Text>
+            <Pressable
+              onPress={() => {
+                setSourcePickerOpen(false);
+                void handlePickPhoto("library");
+              }}
+              style={[s.idBtn, { backgroundColor: theme.primary, borderColor: theme.primary, paddingVertical: 11 }]}
+            >
+              <Text style={[s.idBtnLabel, { color: theme.onPrimary, fontSize: 14 }]}>Photo Library</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setSourcePickerOpen(false);
+                void handlePickPhoto("camera");
+              }}
+              style={[s.idBtn, { backgroundColor: theme.elevated, borderColor: theme.hairlineColor, paddingVertical: 11 }]}
+            >
+              <Text style={[s.idBtnLabel, { color: theme.inkHi, fontSize: 14 }]}>Take Photo</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setSourcePickerOpen(false)}
+              style={[s.idBtn, { backgroundColor: "transparent", borderColor: "transparent", paddingVertical: 8 }]}
+            >
+              <Text style={[s.idBtnLabel, { color: theme.inkDim, fontSize: 13 }]}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {cropAsset && (
+        <AvatarCropModal
+          asset={cropAsset}
+          onClose={() => setCropAsset(null)}
+          onSaved={() => {
+            setAvatarError(null);
+            void useSession.getState().refresh();
+            toast("Profile picture updated", "success");
+          }}
+        />
+      )}
+
+      {signedIn && (
+        <Card title="Profile picture">
+          <SettingRow
+            icon={ImageIcon}
+            title="Change photo"
+            note={avatarError ?? "Choose from gallery or take a photo (512×512 JPEG/WebP under 2 MB)"}
+            onPress={busy ? undefined : choosePhotoSource}
+          />
+          {session.avatarPath && (
+            <SettingRow
+              icon={Trash2}
+              title="Remove photo"
+              note="Revert to your account initial across Settings, Home, and Rooms"
+              danger
+              onPress={busy ? undefined : () => void handleRemovePhoto()}
+            />
+          )}
+        </Card>
+      )}
 
       {signedIn ? (
         <Card title="Backup">
@@ -1611,7 +1746,7 @@ const s = StyleSheet.create({
   idWall:                   { flexDirection: "row", height: 68 },
   idTile:                   { flex: 1, height: 68 },
   idBody:                   { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingBottom: 14, marginTop: -18 },
-  idAvatar:                 { width: 52, height: 52, borderRadius: 26, borderWidth: 3, alignItems: "center", justifyContent: "center" },
+  idAvatar:                 { width: 52, height: 52, borderRadius: 26, borderWidth: 3, alignItems: "center", justifyContent: "center", overflow: "hidden" },
   idAvatarLetter:           { fontSize: 22, fontWeight: "800" },
   idText:                   { flex: 1, minWidth: 0, paddingTop: 14 },
   idNameRow:                { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },

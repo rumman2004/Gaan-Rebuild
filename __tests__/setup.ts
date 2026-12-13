@@ -104,11 +104,6 @@ jest.mock("@react-native-async-storage/async-storage", () => {
   };
 });
 
-jest.mock("@react-native-community/netinfo", () => ({
-  __esModule: true,
-  default: { addEventListener: jest.fn(() => jest.fn()) },
-}));
-
 jest.mock("expo-secure-store", () => {
   const mem = new Map<string, string>();
   return {
@@ -345,6 +340,23 @@ jest.mock("youtubei.js", () => ({
   Innertube: { create: jest.fn(async () => ({})) },
   UniversalCache: jest.fn(),
   Platform: { shim: {} },
+}));
+
+jest.mock("expo-image-picker", () => ({
+  requestCameraPermissionsAsync: jest.fn(async () => ({ granted: true })),
+  requestMediaLibraryPermissionsAsync: jest.fn(async () => ({ granted: true })),
+  launchCameraAsync: jest.fn(async () => ({ canceled: true, assets: [] })),
+  launchImageLibraryAsync: jest.fn(async () => ({ canceled: true, assets: [] })),
+}));
+
+jest.mock("expo-image-manipulator", () => ({
+  SaveFormat: { JPEG: "jpeg", PNG: "png", WEBP: "webp" },
+  manipulateAsync: jest.fn(async (uri: string) => ({
+    uri,
+    width: 512,
+    height: 512,
+    base64: "AAAA",
+  })),
 }));
 
 jest.mock("react-native-safe-area-context", () => {

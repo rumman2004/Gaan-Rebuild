@@ -190,7 +190,7 @@ export interface RoomState {
   playing: boolean;
   queue: Track[];
   activity: { atMs: number; text: string }[];
-  members: { userId: string; name: string; lastSeenMs: number }[];
+  members: { userId: string; name: string; lastSeenMs: number; avatarPath?: string | null; avatarUpdatedAt?: number | null }[];
   seq: number;
 }
 
@@ -356,6 +356,8 @@ export interface SessionInfo {
   userId: string | null;
   username: string | null;
   displayName?: string | null;
+  avatarPath?: string | null;
+  avatarUpdatedAt?: string | null;
   suggestedDisplayName?: string;
   freshInstall: boolean;
   needsUsername?: boolean;

@@ -6,7 +6,7 @@ import { useLibrary } from "../store/library";
 import { useListening } from "../store/listening";
 import { useRecents } from "../store/recents";
 import { useSettings } from "../store/settings";
-import { onAuthChanged } from "./auth";
+import { onAuthChanged, syncDisplayName } from "./auth";
 import { invalidateStatsCache } from "./recs/profile";
 import * as stats from "./stats";
 import { onStoreWritten } from "./storage";
@@ -36,7 +36,10 @@ export function watchSyncRestores(): () => void {
   stats.onStoreWrite(() => noteLocalWrite(HISTORY_STORE));
   const offRestored = onSyncRestored((info) => apply(info.stores ?? [], info.seq ?? 0));
   const offAuth = onAuthChanged((info) => {
-    if (info.mode === "account") void syncNow().catch(() => undefined);
+    if (info.mode === "account") {
+      void syncNow().catch(() => undefined);
+      void syncDisplayName().catch(() => undefined);
+    }
   });
 
   const t = setTimeout(() => {
@@ -45,6 +48,7 @@ export function watchSyncRestores(): () => void {
       apply(s.restoredStores ?? [], s.restoreSeq);
     }
     void syncNow().catch(() => undefined);
+    void syncDisplayName().catch(() => undefined);
   }, 3000);
 
   return () => {
