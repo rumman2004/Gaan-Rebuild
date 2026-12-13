@@ -2,7 +2,7 @@
 # Triggers:
 # - push / pull_request on `main`: runs fast JS verification (typecheck, lint, jest, expo config).
 # - push of `v*` tags: verifies, builds Android APK + iOS IPA in parallel, and publishes a GitHub Release.
-# - workflow_dispatch: manual trigger from Actions tab (`platforms`: both/android/ios, optional `tag` for release).
+# - workflow_dispatch: manual trigger from Actions tab (`platforms`: both/android/ios, `android_variant`: release/debug-dev-client, optional `tag` for release).
 # Required GitHub Actions Secrets (Settings -> Secrets and variables -> Actions):
 #   Option A (individual secrets matching .env.example):
 #   GAAN_SUPABASE_URL
@@ -35,6 +35,14 @@ on:
           - both
           - android
           - ios
+      android_variant:
+        description: "Android APK variant (debug-dev-client includes x86_64 for emulators and connects to Metro)"
+        type: choice
+        required: false
+        default: "release"
+        options:
+          - release
+          - debug-dev-client
       tag:
         description: "Optional GitHub Release tag to attach artifacts to (e.g. v1.31). Empty = Actions artifacts only."
         type: string
@@ -155,44 +163,61 @@ jobs:
             echo "No release keystore secrets set; building with Expo default signing config."
           fi
 
-      - name: Build Android Release APK
+      - name: Build Android APK
+        id: build_android
         env:
-          NODE_ENV: production
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_VARIANT: ${{ github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/') && (inputs.android_variant || 'release') || 'release' }}
         run: |
           set -euo pipefail
           cd android
-          GRADLE_ARGS=(assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a)
-          if [ "${{ steps.signing.outputs.custom_signing }}" = "true" ]; then
-            GRADLE_ARGS+=(
-              "-Pandroid.injected.signing.store.file=${{ github.workspace }}/android/app/release.keystore"
-              "-Pandroid.injected.signing.store.password=${KEYSTORE_PASS}"
-              "-Pandroid.injected.signing.key.alias=${KEY_ALIAS}"
-              "-Pandroid.injected.signing.key.password=${KEY_PASS:-$KEYSTORE_PASS}"
-            )
+          if [ "${ANDROID_VARIANT}" = "debug-dev-client" ]; then
+            echo "Building Debug Dev Client APK (armeabi-v7a, arm64-v8a, x86_64)..."
+            ./gradlew assembleDebug --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a,x86_64
+          else
+            export NODE_ENV=production
+            GRADLE_ARGS=(assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a)
+            if [ "${{ steps.signing.outputs.custom_signing }}" = "true" ]; then
+              GRADLE_ARGS+=(
+                "-Pandroid.injected.signing.store.file=${{ github.workspace }}/android/app/release.keystore"
+                "-Pandroid.injected.signing.store.password=${KEYSTORE_PASS}"
+                "-Pandroid.injected.signing.key.alias=${KEY_ALIAS}"
+                "-Pandroid.injected.signing.key.password=${KEY_PASS:-$KEYSTORE_PASS}"
+              )
+            fi
+            ./gradlew "${GRADLE_ARGS[@]}"
           fi
-          ./gradlew "${GRADLE_ARGS[@]}"
 
       - name: Clean up temporary secrets
         if: always()
         run: rm -f android/app/release.keystore .env
 
       - name: Package and verify Android APK
+        env:
+          ANDROID_VARIANT: ${{ github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/') && (inputs.android_variant || 'release') || 'release' }}
         run: |
           set -euo pipefail
-          APK="android/app/build/outputs/apk/release/app-release.apk"
-          test -s "$APK"
-          unzip -l "$APK" | grep -q "assets/index.android.bundle" || {
-            echo "::error::Missing assets/index.android.bundle inside release APK!"
-            exit 1
-          }
           mkdir -p dist
           VERSION="${{ needs.verify.outputs.version }}"
-          OUT="dist/Gaan-Android-${VERSION}.apk"
-          cp "$APK" "$OUT"
-          (cd dist && sha256sum "Gaan-Android-${VERSION}.apk" > "Gaan-Android-${VERSION}.apk.sha256")
+          if [ "${ANDROID_VARIANT}" = "debug-dev-client" ]; then
+            APK="android/app/build/outputs/apk/debug/app-debug.apk"
+            test -s "$APK"
+            OUT="dist/Gaan-Android-${VERSION}-devclient.apk"
+            cp "$APK" "$OUT"
+            (cd dist && sha256sum "Gaan-Android-${VERSION}-devclient.apk" > "Gaan-Android-${VERSION}-devclient.apk.sha256")
+          else
+            APK="android/app/build/outputs/apk/release/app-release.apk"
+            test -s "$APK"
+            unzip -l "$APK" | grep -q "assets/index.android.bundle" || {
+              echo "::error::Missing assets/index.android.bundle inside release APK!"
+              exit 1
+            }
+            OUT="dist/Gaan-Android-${VERSION}.apk"
+            cp "$APK" "$OUT"
+            (cd dist && sha256sum "Gaan-Android-${VERSION}.apk" > "Gaan-Android-${VERSION}.apk.sha256")
+          fi
           ls -lh dist/
 
       - name: Upload Android artifact
@@ -324,7 +349,7 @@ jobs:
       (needs.android.result == 'success' || needs.android.result == 'skipped') &&
       (needs.ios.result == 'success' || needs.ios.result == 'skipped') &&
       (needs.android.result == 'success' || needs.ios.result == 'success') &&
-      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != ''))
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.android_variant != 'debug-dev-client'))
     runs-on: ubuntu-latest
     steps:
       - name: Download build artifacts
