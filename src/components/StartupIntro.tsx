@@ -14,6 +14,7 @@ export function StartupIntro({ onDone }: { onDone?: () => void }) {
   const theme = useTheme();
   const reduceMotion = useSettings((s) => s.reduceAnimation);
   const [visible, setVisible] = useState(true);
+  const [fading, setFading] = useState(false);
   const opacity = useRef(new Animated.Value(1)).current;
   const scale = useRef(new Animated.Value(0.88)).current;
   const ringScale = useRef(new Animated.Value(0.7)).current;
@@ -40,22 +41,23 @@ export function StartupIntro({ onDone }: { onDone?: () => void }) {
     }
 
     Animated.parallel([
-      Animated.spring(scale, { toValue: 1, friction: 6, tension: 80, useNativeDriver: true }),
-      Animated.timing(ringScale, { toValue: 1.55, duration: 1100, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(ringOpacity, { toValue: 0, duration: 1100, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+      Animated.spring(scale, { toValue: 1, friction: 7, tension: 95, useNativeDriver: true }),
+      Animated.timing(ringScale, { toValue: 1.55, duration: 600, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(ringOpacity, { toValue: 0, duration: 600, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
     ]).start();
 
     const timer = setTimeout(() => {
+      setFading(true);
       Animated.timing(opacity, {
         toValue: 0,
-        duration: 420,
+        duration: 260,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start(() => {
         setVisible(false);
         onDone?.();
       });
-    }, 1250);
+    }, 600);
 
     return () => clearTimeout(timer);
   }, [reduceMotion, onDone, opacity, scale, ringScale, ringOpacity]);
@@ -64,7 +66,7 @@ export function StartupIntro({ onDone }: { onDone?: () => void }) {
 
   return (
     <Animated.View
-      pointerEvents="auto"
+      pointerEvents={fading ? "none" : "auto"}
       style={[
         StyleSheet.absoluteFill,
         styles.overlay,

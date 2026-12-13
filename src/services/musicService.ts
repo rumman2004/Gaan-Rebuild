@@ -81,6 +81,7 @@ const PIPED_INSTANCES = [
 
 let preferredClientIdx = 0;
 let ytPromise: Promise<any> | null = null;
+let browseYtPromise: Promise<any> | null = null;
 
 /* ------------------------------------------------------------------ */
 /* Market — the device's YTM region (InnerTube `gl`).                  */
@@ -160,13 +161,9 @@ async function withRetry<T>(fn: () => Promise<T>, attempts = 2, delayMs = 600): 
   throw lastErr;
 }
 
-async function createSession(): Promise<any> {
-  // The market rides into the session's client context (`gl`), which is what
-  // makes the home feed, charts and search results regional. Resolved before
-  // the bootstrap so visitor data and content context agree on the region.
+async function createBrowseSession(): Promise<any> {
   const market = resolveDeviceMarket();
-  // Phase 1: bootstrap session just to obtain visitor data.
-  const bootstrap = await withTimeout(
+  const yt = await withTimeout(
     Innertube.create({
       retrieve_player: false,
       enable_session_cache: false,
@@ -174,9 +171,31 @@ async function createSession(): Promise<any> {
       lang: displayLanguage(),
     }),
     INNERTUBE_BOOTSTRAP_TIMEOUT_MS,
-    "Innertube bootstrap"
+    "Innertube browse init"
   );
-  const visitorData: string | undefined = bootstrap?.session?.context?.client?.visitorData;
+  (yt as any).__visitorData = yt?.session?.context?.client?.visitorData;
+  (yt as any).__market = market.country;
+  return yt;
+}
+
+export function getBrowseYT(): Promise<any> {
+  if (!browseYtPromise) {
+    browseYtPromise = createBrowseSession().catch((err) => {
+      browseYtPromise = null;
+      throw err;
+    });
+  }
+  return browseYtPromise;
+}
+
+async function createSession(): Promise<any> {
+  // The market rides into the session's client context (`gl`), which is what
+  // makes the home feed, charts and search results regional. Reuse the fast
+  // browse session's visitorData so we don't repeat the initial bootstrap fetch.
+  const market = resolveDeviceMarket();
+  const bootstrap = await getBrowseYT();
+  const visitorData: string | undefined =
+    (bootstrap as any)?.__visitorData ?? bootstrap?.session?.context?.client?.visitorData;
 
   // Phase 2: mint a PO token bound to that visitor data (bounded so BotGuard never stalls playback).
   let poToken: string | undefined;
@@ -214,18 +233,7 @@ async function createSession(): Promise<any> {
       "[GAAN] player init failed, continuing without signature decipherer:",
       err instanceof Error ? err.message : err
     );
-    yt = await withTimeout(
-      Innertube.create({
-        retrieve_player: false,
-        enable_session_cache: false,
-        visitor_data: visitorData,
-        po_token: poToken,
-        location: market.country,
-        lang: displayLanguage(),
-      }),
-      INNERTUBE_BOOTSTRAP_TIMEOUT_MS,
-      "Innertube fallback session"
-    );
+    yt = bootstrap;
   }
   (yt as any).__visitorData = visitorData;
   (yt as any).__poToken = poToken;
@@ -246,10 +254,24 @@ export function getYT(): Promise<any> {
   return ytPromise;
 }
 
+/** Kick off fast browse + background player session initialization without blocking UI mount. */
+export function warmMusicSession(): void {
+  void getBrowseYT()
+    .then(() => getYT())
+    .catch(() => undefined);
+}
+
 async function resetSession(): Promise<any> {
   invalidatePoToken();
+  browseYtPromise = null;
   ytPromise = null;
   return getYT();
+}
+
+export function resetMusicSessionForTests(): void {
+  invalidatePoToken();
+  browseYtPromise = null;
+  ytPromise = null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -512,14 +534,14 @@ function dedupeById<T extends { id: string }>(list: T[]): T[] {
 export async function searchPage(query: string, filter: SearchFilter): Promise<SearchPageResult> {
   const q = query.trim();
   if (!q) return { rows: [], continuation: null };
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   const response = await withRetry(() => callSearch(yt, q, SEARCH_FILTER_PARAMS[filter] ?? null));
   return parseSearchPage(response, filter === "videos");
 }
 
 /** The next page of the same search, via its continuation token. */
 export async function searchMore(token: string, filter: SearchFilter): Promise<SearchPageResult> {
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   const response = await withRetry(() => callSearchContinuation(yt, token));
   return parseSearchPage(response, filter === "videos");
 }
@@ -589,7 +611,7 @@ export interface SuggestionsResult {
 export async function getSuggestions(query: string): Promise<SuggestionsResult> {
   const q = query.trim();
   if (!q) return { items: [] };
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   try {
     const response = await withRetry(() => callSearchSuggestions(yt, q));
     return { items: parseSearchSuggestions(response, q) };
@@ -605,7 +627,7 @@ export async function getSuggestions(query: string): Promise<SuggestionsResult> 
  * own order.
  */
 export async function getArtistPage(artistId: string): Promise<ArtistPageData> {
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   const response = await withRetry(() => callBrowse(yt, artistId));
   const parsed = parseArtistPage(response);
   const info: Artist = {
@@ -634,7 +656,7 @@ const PODCAST_EPISODES_MAX = 100;
 
 /** A podcast show with its episodes — the first page plus a few more, newest 100 at most. */
 export async function getPodcast(browseId: string): Promise<PodcastPage> {
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   const response = await withRetry(() => callBrowse(yt, browseId));
   const { continuation, ...page } = parsePodcastPage(response, browseId);
   const seen = new Set(page.episodes.map((e) => e.id));
@@ -659,7 +681,7 @@ export async function getPodcast(browseId: string): Promise<PodcastPage> {
  * every other browse; any failure throws and Explore hides the section.
  */
 export async function getPodcasts(): Promise<PodcastShelf[]> {
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   return parsePodcastShelves(await withRetry(() => callBrowse(yt, "FEmusic_non_music_audio")));
 }
 
@@ -688,7 +710,7 @@ async function restOfShelf(yt: any, token: string | null, credit: Credits): Prom
  * line, cover, artist link), its track list and the "About the album" blurb.
  */
 export async function getAlbum(albumId: string): Promise<{ album: Album; tracks: Track[] }> {
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   const response = await withRetry(() => callBrowse(yt, albumId));
   const parsed = parseReleasePage(response, albumId);
   if (parsed.continuation) {
@@ -726,7 +748,7 @@ export async function getAlbum(albumId: string): Promise<{ album: Album; tracks:
  * "Suggestions" shelf stays out (the mobile app's parsePlaylistShelf).
  */
 export async function getPlaylistPage(playlistId: string): Promise<RemotePlaylistPage> {
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   const id = /^VL|^PL|^OLAK5uy/.test(playlistId) ? playlistId : `VL${playlistId}`;
   const response = await withRetry(() => callBrowse(yt, id));
   const more = await restOfShelf(yt, parsePlaylistShelf(response)?.continuation ?? null, pageCredit(response));
@@ -736,7 +758,7 @@ export async function getPlaylistPage(playlistId: string): Promise<RemotePlaylis
 export async function getPlaylist(
   playlistId: string
 ): Promise<{ title: string; tracks: Track[] }> {
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   const pl: any = await withRetry(() => (yt.music as any).getPlaylist(playlistId));
   const items = [...collectItems(pl)];
   // Follow the pages: imports and Home playlist cards used to stop at ~100 songs.
@@ -759,7 +781,7 @@ export async function getPlaylist(
 const HOME_PAGES = 4;
 
 export async function getHome(): Promise<HomeShelf[]> {
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   let feed: any = await withRetry(() => (yt.music as any).getHomeFeed());
   const sections: any[] = [];
   for (let page = 0; feed; page++) {
@@ -788,7 +810,7 @@ export async function getHome(): Promise<HomeShelf[]> {
  * throws — the feed composes without the shelf.
  */
 export async function getCharts(): Promise<HomeShelf[]> {
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   const [res, explore] = await Promise.all([
     withRetry(() => callBrowse(yt, "FEmusic_charts")),
     // New albums & singles for this market ride along as "New releases".
@@ -807,7 +829,7 @@ export async function getCharts(): Promise<HomeShelf[]> {
  * gets its own browse suggestions. Any failure throws; callers fall back.
  */
 export async function getMoods(): Promise<MoodEntry[]> {
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   // The moods page heads its grids ("Moods & moments", "Genres"); Explore's
   // carousel, the same buttons without headings, is the fallback.
   try {
@@ -822,13 +844,13 @@ export async function getMoods(): Promise<MoodEntry[]> {
 
 /** A mood or genre page: its title and every shelf, for the category's own page. */
 export async function getMoodPage(browseId: string, params: string): Promise<MoodPage> {
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   return parseMoodPage(await withRetry(() => callBrowse(yt, browseId, params)));
 }
 
 /** A mood or genre page's first playlist covers: the art on its Explore card. */
 export async function getMoodCovers(browseId: string, params: string): Promise<string[]> {
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   return parseMoodCovers(await withRetry(() => callBrowse(yt, browseId, params)));
 }
 
@@ -878,7 +900,7 @@ async function resolveQueueCredits(
   if (!videoId) return undefined;
   if (queueCreditsCache.has(videoId)) return queueCreditsCache.get(videoId) ?? undefined;
   try {
-    const yt = await getYT();
+    const yt = await getBrowseYT();
     const res = await yt.actions.execute("next", {
       videoId,
       playlistId: `RDAMVM${videoId}`,
@@ -899,7 +921,7 @@ async function resolveQueueCredits(
  * request with the continuation token the previous page returned.
  */
 export async function getRadio(videoId: string, token?: string): Promise<RadioPage> {
-  const yt = await getYT();
+  const yt = await getBrowseYT();
   const res: any = await withRetry(() =>
     yt.actions.execute("next", {
       videoId,
@@ -943,7 +965,7 @@ function stripSyncedTimestamps(synced: string): string {
 /** Plain lyrics from YT Music's own Lyrics tab — ranked source and final fallback. */
 async function ytMusicPlain(videoId: string): Promise<string | null> {
   try {
-    const yt = await getYT();
+    const yt = await getBrowseYT();
     // A MusicDescriptionShelf: the words are its description (the footer names the licensor).
     const ytl: any = await withRetry(() => (yt.music as any).getLyrics(videoId));
     const text = ytl?.description?.toString()?.trim();
@@ -991,7 +1013,7 @@ const CAPTION_NOISE = /^(\[(music|applause|laughter|cheering|instrumental)\]|[�
 async function fetchYouTubeTranscriptCues(videoId: string): Promise<SyncedLyricLine[] | null> {
   if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return null;
   try {
-    const yt = await getYT();
+    const yt = await getBrowseYT();
     const params = base64EncodeBytes(concatBytes(new Uint8Array([10, videoId.length]), utf8Encode(videoId)));
     const res: any = await yt.actions.execute("/get_transcript", { params });
     const body = res?.data ?? res;
@@ -1131,7 +1153,7 @@ export async function enrichDurations(ids: string[]): Promise<Record<string, num
     while (cursor < pending.length) {
       const id = pending[cursor++];
       try {
-        const yt = await getYT();
+        const yt = await getBrowseYT();
         const info = await yt.getBasicInfo(id, { client: "VISIONOS" });
         const secs = Math.round(info?.basic_info?.duration ?? 0);
         if (secs > 0) {

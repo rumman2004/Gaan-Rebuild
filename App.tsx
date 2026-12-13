@@ -53,6 +53,7 @@ import { listenForDownloadProgress } from "./src/services/downloadsOrchestrator"
 import { listenForRooms, handleRoomInviteCode } from "./src/services/roomsController";
 import { watchSyncRestores } from "./src/services/syncRestore";
 import { engineBoot } from "./src/services/audio";
+import { warmMusicSession } from "./src/services/musicService";
 import { initAutoplay } from "./src/services/autoplay";
 import {
   checkInitialAudioFileLaunch,
@@ -133,6 +134,7 @@ function useBootstrap(onReady: () => void, onFatal: (message: string) => void) {
     const cleanups: (() => void)[] = [];
 
     (async () => {
+      warmMusicSession();
       try {
         await verifySupabaseProject();
       } catch (err) {
@@ -164,9 +166,9 @@ function useBootstrap(onReady: () => void, onFatal: (message: string) => void) {
         // 4. Local audio engine
         engineBoot();
 
-        // 5. Autoplay and local-library check
+        // 5. Autoplay and local-library check (don't block initial UI render on file link check)
         initAutoplay();
-        await checkInitialAudioFileLaunch();
+        void checkInitialAudioFileLaunch().catch(() => undefined);
       } catch (err) {
         console.error("[Gaan] Bootstrap error:", err);
       } finally {

@@ -292,10 +292,13 @@ export function useHomeFeed(): { sections: HomeSection[]; profile: TasteProfile 
       return;
     }
 
-    const timer = setTimeout(() => {
-      void orchestrate(profile, apply);
-    }, 250);
-    return () => clearTimeout(timer);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void orchestrate(profile, apply);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [signature, reloadNonce, bundlesVersion, marketVersion, hiddenVersion]);
 
   return { sections, profile };

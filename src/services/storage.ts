@@ -112,7 +112,11 @@ export async function readData(name: string): Promise<unknown> {
 
 const pendingDiskWrites = new Map<string, Promise<void>>();
 
-export async function writeData(name: string, data: unknown): Promise<void> {
+export async function writeData(
+  name: string,
+  data: unknown,
+  options?: { silent?: boolean }
+): Promise<void> {
   if (resetting) throw new Error("App data reset in progress");
   const clean = safeName(name);
   const gen = resetGeneration;
@@ -143,7 +147,7 @@ export async function writeData(name: string, data: unknown): Promise<void> {
             memFallback.delete(clean);
             await AsyncStorage.removeItem(`gaan:${clean}`);
           }
-          emitStoreWritten(clean);
+          if (!options?.silent) emitStoreWritten(clean);
           return;
         } catch {
           /* fall through to AsyncStorage / memory */
@@ -156,7 +160,7 @@ export async function writeData(name: string, data: unknown): Promise<void> {
         memFallback.set(clean, json);
         await AsyncStorage.setItem(`gaan:${clean}`, json).catch(() => {});
       }
-      emitStoreWritten(clean);
+      if (!options?.silent) emitStoreWritten(clean);
     })
     .finally(() => {
       if (pendingDiskWrites.get(clean) === next) pendingDiskWrites.delete(clean);

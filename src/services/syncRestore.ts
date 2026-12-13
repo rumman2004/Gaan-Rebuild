@@ -2,6 +2,7 @@
  * Cloud Sync & Restore Bridge — ported from SOURCE src/lib/syncRestore.ts + background write hooks.
  * Connects storage/stats writes to sync.noteLocalWrite and rehydrates live Zustand stores after sync:restored.
  */
+import { AppState } from "react-native";
 import { useLibrary } from "../store/library";
 import { useListening } from "../store/listening";
 import { useRecents } from "../store/recents";
@@ -9,9 +10,19 @@ import { useSettings } from "../store/settings";
 import { onAuthChanged, syncDisplayName } from "./auth";
 import { invalidateStatsCache } from "./recs/profile";
 import * as stats from "./stats";
-import { onStoreWritten } from "./storage";
+import { flushAllPendingWrites, onStoreWritten } from "./storage";
 import { HISTORY_STORE } from "./stats";
-import { noteLocalWrite, onSyncRestored, syncNow, syncStatus } from "./sync";
+import {
+  flushPending,
+  noteLocalWrite,
+  onSyncRestored,
+  syncIfRemoteNewer,
+  syncNow,
+  syncStatus,
+  triggerFocusSync,
+} from "./sync";
+
+const LIVE_SYNC_POLL_MS = 15_000;
 
 const STORE_PERSIST: Record<string, { rehydrate: () => void | Promise<void> }> = {
   library: useLibrary.persist,
@@ -51,10 +62,27 @@ export function watchSyncRestores(): () => void {
     void syncDisplayName().catch(() => undefined);
   }, 3000);
 
+  const appStateSub = AppState.addEventListener("change", (next) => {
+    if (next === "active") {
+      triggerFocusSync();
+    } else if (next === "background" || next === "inactive") {
+      flushAllPendingWrites();
+      void flushPending().catch(() => undefined);
+    }
+  });
+
+  const liveTimer = setInterval(() => {
+    if (AppState.currentState === "active") {
+      void syncIfRemoteNewer();
+    }
+  }, LIVE_SYNC_POLL_MS);
+
   return () => {
     offWritten();
     offRestored();
     offAuth();
     clearTimeout(t);
+    clearInterval(liveTimer);
+    appStateSub.remove();
   };
 }

@@ -24,14 +24,17 @@ import * as persist from "./storage";
 
 type SbClient = SupabaseClient<any, "public", any>;
 
-const PUSH_DEBOUNCE_MS = 10_000;
+const PUSH_DEBOUNCE_MS = 2_000;
 const RETRY_MS = 30_000;
+const FOCUS_SYNC_MIN_GAP_MS = 4_000;
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSyncAt: number | null = null;
 let lastError: string | null = null;
 let syncing = false;
+let checkingRemote = false;
+let lastRemoteCheckAt = 0;
 let restoreSeq = 0;
 let restoredStores: string[] = [];
 const restoredListeners = new Set<(info: { stores: string[]; seq: number }) => void>();
@@ -291,7 +294,7 @@ function mergeStore(name: string, local: unknown, remote: unknown): { state: Rec
 }
 
 async function writeLocalStore(name: string, data: unknown): Promise<void> {
-  await persist.writeData(name, data);
+  await persist.writeData(name, data, { silent: true });
   if (name === "listening-history") stats.reloadStore();
 }
 
@@ -317,6 +320,8 @@ export function syncNow(): Promise<{ pushed: string[]; pulled: string[]; merged:
 }
 
 async function syncNowExclusive(): Promise<{ pushed: string[]; pulled: string[]; merged: string[] }> {
+  persist.flushAllPendingWrites();
+  await persist.drainWrites();
   const sbc = getSupabaseClient();
   const userId = authenticatedUserId();
   if (!sbc || !userId || syncing) return { pushed: [], pulled: [], merged: [] };
@@ -422,6 +427,8 @@ async function syncNowExclusive(): Promise<{ pushed: string[]; pulled: string[];
 
 export function backupNow(): Promise<void> {
   return persist.serializeData(async () => {
+    persist.flushAllPendingWrites();
+    await persist.drainWrites();
     const sbc = getSupabaseClient();
     const userId = authenticatedUserId();
     if (!sbc || !userId) throw new Error("Sign in first.");
@@ -465,6 +472,8 @@ export function restoreNow(): Promise<string[]> {
 }
 
 export async function flushPending(): Promise<void> {
+  persist.flushAllPendingWrites();
+  await persist.drainWrites();
   if (retryTimer) {
     clearTimeout(retryTimer);
     retryTimer = null;
@@ -476,4 +485,45 @@ export async function flushPending(): Promise<void> {
   } catch (err) {
     onSyncFailure(err);
   }
+}
+
+export async function syncIfRemoteNewer(): Promise<boolean> {
+  const sbc = getSupabaseClient();
+  const userId = authenticatedUserId();
+  if (!sbc || !userId || syncing || checkingRemote) return false;
+  checkingRemote = true;
+  try {
+    const { data: rows, error } = await sbc
+      .from("user_data")
+      .select("store_name,updated_at")
+      .eq("user_id", userId);
+    if (error || !Array.isArray(rows)) return false;
+
+    const currentMeta = mergeSyncMeta(loadMeta(), meta);
+    const hasPendingLocal = SYNCED_STORES.some((name) => {
+      const m = currentMeta.stores[name];
+      return m != null && m.changedAt > m.syncedAt;
+    });
+    const hasNewerRemote = rows.some((row) => {
+      const name = String((row as { store_name?: unknown }).store_name ?? "");
+      if (!isSyncedStore(name)) return false;
+      const remoteAt = new Date(String((row as { updated_at?: unknown }).updated_at ?? "")).getTime();
+      const localSyncedAt = currentMeta.stores[name]?.syncedAt ?? 0;
+      return Number.isFinite(remoteAt) && remoteAt > localSyncedAt;
+    });
+
+    if (!hasPendingLocal && !hasNewerRemote) return false;
+    await syncNow();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    checkingRemote = false;
+    lastRemoteCheckAt = Date.now();
+  }
+}
+
+export function triggerFocusSync(): void {
+  if (Date.now() - lastRemoteCheckAt < FOCUS_SYNC_MIN_GAP_MS) return;
+  void syncIfRemoteNewer();
 }

@@ -1,8 +1,10 @@
 import * as auth from "../src/services/auth";
 import * as roomsSvc from "../src/services/rooms";
+import * as persist from "../src/services/storage";
+import * as cloudSync from "../src/services/sync";
 import { engineBoot } from "../src/services/audio";
 import * as musicSvc from "../src/services/musicService";
-import { installYoutubeJsEval, resolveStream } from "../src/services/musicService";
+import { getHome, installYoutubeJsEval, resetMusicSessionForTests, resolveStream } from "../src/services/musicService";
 import * as poTokenSvc from "../src/services/poToken";
 import { Innertube, Platform as YtPlatform } from "youtubei.js";
 import {
@@ -201,6 +203,7 @@ describe("independent per-device playback (no playback sync)", () => {
     Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: fetchMock });
 
     try {
+      resetMusicSessionForTests();
       jest.useFakeTimers();
       const pending = resolveStream("vid-stall-1", true);
       // Advance past BASIC_INFO_TIMEOUT_MS (7000ms) so VISIONOS stall yields to IOS
@@ -239,6 +242,89 @@ describe("independent per-device playback (no playback sync)", () => {
     } finally {
       resolveSpy.mockRestore();
       warnSpy.mockRestore();
+    }
+  });
+
+  test("getHome uses fast browse session without waiting for PO token or player decipherer", async () => {
+    const poSpy = jest.spyOn(poTokenSvc, "getPoToken").mockImplementation(() => {
+      throw new Error("should not run getPoToken for browse");
+    });
+    const getHomeFeedMock = jest.fn(async () => ({
+      sections: [
+        {
+          header: { title: "Quick picks" },
+          contents: [
+            { videoId: "trk-a", title: "Alpha", artists: [{ name: "Artist A" }] },
+            { videoId: "trk-b", title: "Beta", artists: [{ name: "Artist B" }] },
+            { videoId: "trk-c", title: "Gamma", artists: [{ name: "Artist C" }] },
+          ],
+        },
+      ],
+      has_continuation: false,
+    }));
+    const createSpy = jest.spyOn(Innertube, "create").mockImplementation((async (opts?: { retrieve_player?: boolean }) => {
+      if (opts?.retrieve_player) throw new Error("should not init player JS for browse");
+      return {
+        session: { context: { client: { visitorData: "vd-fast", gl: "IN", hl: "en" } } },
+        music: { getHomeFeed: getHomeFeedMock },
+      };
+    }) as never);
+
+    try {
+      resetMusicSessionForTests();
+      const shelves = await getHome();
+      expect(poSpy).not.toHaveBeenCalled();
+      expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ retrieve_player: false }));
+      expect(shelves.length).toBeGreaterThanOrEqual(0);
+      expect(getHomeFeedMock).toHaveBeenCalledTimes(1);
+    } finally {
+      resetMusicSessionForTests();
+      createSpy.mockRestore();
+      poSpy.mockRestore();
+    }
+  });
+
+  test("syncIfRemoteNewer pulls newer cloud liked songs without re-marking local writes dirty", async () => {
+    const futureIso = new Date(Date.now() + 60_000).toISOString();
+    const remoteLibrary = {
+      version: 1,
+      state: {
+        liked: [{ id: "liked-remote-1", title: "Remote Like", artist: "Artist", thumb: "", duration: 210 }],
+        playlists: [],
+        folders: [],
+        followedArtists: [],
+        history: [],
+        pinnedSingles: { liked: true, spotify: true, replay: true, downloads: false, local: false, v2: true },
+        libraryOrder: [],
+      },
+    };
+    const sbSelect = jest.fn((cols: string) => ({
+      eq: jest.fn(async () => ({
+        data:
+          cols === "store_name,updated_at"
+            ? [{ store_name: "library", updated_at: futureIso }]
+            : [{ store_name: "library", payload: remoteLibrary, updated_at: futureIso }],
+        error: null,
+      })),
+    }));
+    const sbClient = { from: jest.fn(() => ({ select: sbSelect })) };
+    const authUserSpy = jest.spyOn(auth, "authenticatedUserId").mockReturnValue("11111111-1111-4111-8111-111111111111");
+    const sbSpy = jest.spyOn(auth, "getSupabaseClient").mockReturnValue(sbClient as never);
+    const writtenSpy = jest.fn();
+    const offWritten = persist.onStoreWritten(writtenSpy);
+
+    try {
+      cloudSync.resetSyncState("11111111-1111-4111-8111-111111111111");
+      const didSync = await cloudSync.syncIfRemoteNewer();
+      expect(didSync).toBe(true);
+      const saved = (await persist.readData("library")) as { state?: { liked?: { id: string }[] } } | null;
+      expect(saved?.state?.liked?.some((t) => t.id === "liked-remote-1")).toBe(true);
+      expect(writtenSpy).not.toHaveBeenCalledWith("library");
+    } finally {
+      offWritten();
+      sbSpy.mockRestore();
+      authUserSpy.mockRestore();
+      await persist.writeData("library", null, { silent: true });
     }
   });
 });
