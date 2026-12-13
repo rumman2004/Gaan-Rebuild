@@ -11,7 +11,7 @@
  * fails, we rotate InnerTube clients, then rebuild the session with a fresh
  * token, and finally fall back to public Piped mirrors.
  */
-import { Innertube } from "youtubei.js";
+import { Innertube, Platform } from "youtubei.js";
 import { localTrackById } from "./localLibrary";
 import { pickAudio, streamTtlMs } from "../utils/audioFormat";
 import { embeddedLrc, fetchLyrics } from "./lyrics";
@@ -51,6 +51,24 @@ export type { Album, Artist, ArtistPageData, RemotePlaylistPage, SearchFilter, S
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+let evalShimInstalled = false;
+export function installYoutubeJsEval(): void {
+  if (evalShimInstalled) return;
+  const shim = (Platform as { shim?: { eval?: (data: any, env: any) => Promise<any> } } | undefined)?.shim;
+  if (!shim) return;
+  evalShimInstalled = true;
+  const prevEval = shim.eval;
+  shim.eval = async (data: { output?: string }, env: Record<string, unknown>) => {
+    if (typeof data?.output === "string" && data.output.trim()) {
+      const exportedVars: Record<string, unknown> = {};
+      const fn = new Function("exportedVars", data.output);
+      return fn(exportedVars);
+    }
+    return typeof prevEval === "function" ? prevEval(data, env) : undefined;
+  };
+}
+installYoutubeJsEval();
 
 // VISIONOS serves plain, fully-streamable URLs without SABR gating;
 // the others are fallbacks of varying usefulness.
@@ -1107,7 +1125,7 @@ async function probeUrl(url: string): Promise<boolean> {
   try {
     const res = await fetchTimeout(
       url,
-      { headers: { "User-Agent": UA, Range: "bytes=0-1023" } },
+      { headers: { "User-Agent": UA, Range: "bytes=0-65535" } },
       10_000
     );
     if (res.status !== 206 && res.status !== 200) return false;

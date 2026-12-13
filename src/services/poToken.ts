@@ -6,11 +6,12 @@
  * posts snapshot to Google GenerateIT, and caches the resulting WebPO token for 3 hours.
  */
 import { buildURL, parseLooseJSON } from "bgutils-js/utils";
+import { YOUTUBE_PO_TOKEN_API_KEY } from "../utils/config";
 
 const FETCH_TIMEOUT_MS = 15_000;
 const TOKEN_TTL_MS = 3 * 60 * 60 * 1000;
 const REQUEST_KEY = "O43z0dpjhgX20SCx4KAo";
-const GOOG_API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw";
+const GOOG_API_KEY = YOUTUBE_PO_TOKEN_API_KEY || "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw";
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 

@@ -1,6 +1,8 @@
 import * as auth from "../src/services/auth";
 import * as roomsSvc from "../src/services/rooms";
 import { engineBoot } from "../src/services/audio";
+import { installYoutubeJsEval } from "../src/services/musicService";
+import { Platform as YtPlatform } from "youtubei.js";
 import {
   classifyPlayOutcome,
   createClientEventId,
@@ -130,5 +132,24 @@ describe("independent per-device playback (no playback sync)", () => {
       stoppedReason = stoppingHere();
     });
     expect(stoppedReason).toEqual({ until: "play" });
+  });
+
+  test("installs youtubei.js Platform.shim.eval for deciphering YouTube stream signatures and nsig on React Native", async () => {
+    installYoutubeJsEval();
+    const evalFn = YtPlatform.shim?.eval;
+    expect(typeof evalFn).toBe("function");
+
+    const out = await evalFn!(
+      {
+        output: `
+          exportedVars.nsigFunction = function(n, sig) { return { n: n + "_dec", sig: sig + "_sig" }; };
+          return exportedVars.nsigFunction("abc", "xyz");
+        `,
+        exported: ["nsigFunction"],
+        exportedRawValues: {},
+      },
+      { n: "abc", sig: "xyz" }
+    );
+    expect(out).toEqual({ n: "abc_dec", sig: "xyz_sig" });
   });
 });

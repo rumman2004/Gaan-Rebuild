@@ -30,6 +30,7 @@ import {
   playNativeDeck,
   seekNativeDeck,
   selectAudioOutputDevice,
+  hasNativeAudio,
   setNativeDeckVolume,
   setNativeEq,
   setNativePlaybackRate,
@@ -102,7 +103,8 @@ export function planBlend(
 }
 
 const STREAM_HEADERS: Record<string, string> = {
-  "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/125.0 Mobile",
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
 };
 
 const nowMs = (): number =>
@@ -850,6 +852,8 @@ function onStartedPlaying(cur: Track): void {
 }
 
 function handleFailure(track: Track, err?: unknown): void {
+  const errMsg = err instanceof Error ? err.message : String(err ?? "unknown error");
+  console.warn(`[GAAN] playback failure for ${track.id}:`, errMsg);
   const state = usePlayer.getState();
   if (state.queue[state.index]?.id !== track.id) return;
   usePlayer.setState({ buffering: false });
@@ -909,6 +913,9 @@ export async function setOutputDevice(deviceId: string): Promise<boolean> {
 export function initAudioEngine(): void {
   if (initialized) return;
   initialized = true;
+  if (!hasNativeAudio() && typeof __DEV__ !== "undefined" && __DEV__) {
+    console.warn("[GAAN] GaanAudio native module is unavailable; audio requires the Dev Client or APK build.");
+  }
   applyDeckVolumes(1, 0);
   applySpeed();
   applySkipSilence();
