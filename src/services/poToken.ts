@@ -8,7 +8,8 @@
 import { buildURL, parseLooseJSON } from "bgutils-js/utils";
 import { YOUTUBE_PO_TOKEN_API_KEY } from "../utils/config";
 
-const FETCH_TIMEOUT_MS = 15_000;
+const FETCH_TIMEOUT_MS = 6_000;
+const CHALLENGE_FETCH_TIMEOUT_MS = 5_000;
 const TOKEN_TTL_MS = 3 * 60 * 60 * 1000;
 const REQUEST_KEY = "O43z0dpjhgX20SCx4KAo";
 const GOOG_API_KEY = YOUTUBE_PO_TOKEN_API_KEY || "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw";
@@ -88,9 +89,13 @@ function waaHeaders(): Record<string, string> {
 
 async function fetchChallengeFromHomepage(): Promise<ChallengeData | undefined> {
   try {
-    const pageRes = await fetchWithTimeout("https://www.youtube.com", {
-      headers: { accept: "*/*", "accept-language": "en-US,en;q=0.7", "user-agent": UA },
-    });
+    const pageRes = await fetchWithTimeout(
+      "https://www.youtube.com",
+      {
+        headers: { accept: "*/*", "accept-language": "en-US,en;q=0.7", "user-agent": UA },
+      },
+      FETCH_TIMEOUT_MS
+    );
     const pageHtml = await pageRes.text();
 
     let ytcfg: Record<string, any> | null = null;
@@ -114,9 +119,11 @@ async function fetchChallengeFromHomepage(): Promise<ChallengeData | undefined> 
       bgChallenge?.interpreterJavascript?.privateDoNotAccessOrElseSafeScriptWrappedValue;
     if (!interpreterJS) {
       if (!interpreterUrlWrapped) return undefined;
-      const jsRes = await fetchWithTimeout(`https:${interpreterUrlWrapped}`, {
-        headers: { "user-agent": UA },
-      });
+      const jsRes = await fetchWithTimeout(
+        `https:${interpreterUrlWrapped}`,
+        { headers: { "user-agent": UA } },
+        CHALLENGE_FETCH_TIMEOUT_MS
+      );
       interpreterJS = await jsRes.text();
     }
     return {
@@ -126,21 +133,26 @@ async function fetchChallengeFromHomepage(): Promise<ChallengeData | undefined> 
       interpreterJS,
       ytcfg,
     };
-  } catch {
+  } catch (err) {
+    console.warn("[GAAN] PO homepage challenge failed:", err instanceof Error ? err.message : err);
     return undefined;
   }
 }
 
 async function fetchChallengeFromAttGet(): Promise<ChallengeData | undefined> {
   try {
-    const res = await fetchWithTimeout("https://www.youtube.com/youtubei/v1/att/get?prettyPrint=false", {
-      method: "POST",
-      headers: { ...waaHeaders(), "content-type": "application/json" },
-      body: JSON.stringify({
-        context: { client: { clientName: "WEB", clientVersion: "2.20260817.01.00" } },
-        engagementType: "ENGAGEMENT_TYPE_UNBOUND",
-      }),
-    });
+    const res = await fetchWithTimeout(
+      "https://www.youtube.com/youtubei/v1/att/get?prettyPrint=false",
+      {
+        method: "POST",
+        headers: { ...waaHeaders(), "content-type": "application/json" },
+        body: JSON.stringify({
+          context: { client: { clientName: "WEB", clientVersion: "2.20260817.01.00" } },
+          engagementType: "ENGAGEMENT_TYPE_UNBOUND",
+        }),
+      },
+      CHALLENGE_FETCH_TIMEOUT_MS
+    );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const attestation: any = await res.json();
     const bgChallenge = attestation?.bgChallenge;
@@ -151,9 +163,11 @@ async function fetchChallengeFromAttGet(): Promise<ChallengeData | undefined> {
       bgChallenge?.interpreterJavascript?.privateDoNotAccessOrElseSafeScriptWrappedValue;
     if (!interpreterJS) {
       if (!interpreterUrlWrapped) throw new Error("no interpreter available");
-      const jsRes = await fetchWithTimeout(`https:${interpreterUrlWrapped}`, {
-        headers: { "user-agent": UA },
-      });
+      const jsRes = await fetchWithTimeout(
+        `https:${interpreterUrlWrapped}`,
+        { headers: { "user-agent": UA } },
+        CHALLENGE_FETCH_TIMEOUT_MS
+      );
       interpreterJS = await jsRes.text();
     }
     return {
@@ -163,7 +177,8 @@ async function fetchChallengeFromAttGet(): Promise<ChallengeData | undefined> {
       interpreterJS,
       ytcfg: null,
     };
-  } catch {
+  } catch (err) {
+    console.warn("[GAAN] PO att/get challenge failed:", err instanceof Error ? err.message : err);
     return undefined;
   }
 }
@@ -178,11 +193,15 @@ async function mintWithChallenge(challenge: ChallengeData, visitorData: string):
   });
   if (!botguardResponse) throw new Error("BotGuard snapshot returned empty");
 
-  const itRes = await fetchWithTimeout(buildURL("GenerateIT"), {
-    method: "POST",
-    headers: waaHeaders(),
-    body: JSON.stringify([REQUEST_KEY, botguardResponse]),
-  });
+  const itRes = await fetchWithTimeout(
+    buildURL("GenerateIT"),
+    {
+      method: "POST",
+      headers: waaHeaders(),
+      body: JSON.stringify([REQUEST_KEY, botguardResponse]),
+    },
+    CHALLENGE_FETCH_TIMEOUT_MS
+  );
   const itRaw = await itRes.text();
   const parsed: any = JSON.parse(itRaw);
 
@@ -201,13 +220,14 @@ async function mintWithChallenge(challenge: ChallengeData, visitorData: string):
 }
 
 async function mint(visitorData: string): Promise<MintedToken> {
-  const challenge = (await fetchChallengeFromHomepage()) ?? (await fetchChallengeFromAttGet());
+  // Prefer lightweight att/get JSON (~5KB) over downloading the full ~1MB YouTube homepage HTML.
+  const challenge = (await fetchChallengeFromAttGet()) ?? (await fetchChallengeFromHomepage());
   if (!challenge) throw new Error("Could not obtain a BotGuard challenge");
   try {
     return await mintWithChallenge(challenge, visitorData);
   } catch (err) {
-    if (challenge.ytcfg) {
-      const fallback = await fetchChallengeFromAttGet();
+    if (!challenge.ytcfg) {
+      const fallback = await fetchChallengeFromHomepage();
       if (fallback) return mintWithChallenge(fallback, visitorData);
     }
     throw err;
@@ -277,7 +297,7 @@ export const PO_WEBVIEW_HTML = `<!doctype html>
         var fns = await deferred;
         var webPoSignalOutput = [];
         var resp = await new Promise(function(resolve, reject) {
-          var t = setTimeout(function() { reject(new Error('BotGuard snapshot timeout')); }, 20000);
+          var t = setTimeout(function() { reject(new Error('BotGuard snapshot timeout')); }, 8000);
           fns.asyncSnap(function(r) { clearTimeout(t); resolve(r); }, [undefined, undefined, webPoSignalOutput, undefined]);
         });
         active = { shutdown: fns.shutdownFn, webPoSignalOutput: webPoSignalOutput };

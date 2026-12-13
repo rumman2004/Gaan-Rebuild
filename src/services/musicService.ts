@@ -127,7 +127,7 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 const INNERTUBE_BOOTSTRAP_TIMEOUT_MS = 12_000;
 const INNERTUBE_PLAYER_TIMEOUT_MS = 15_000;
-const PO_TOKEN_TIMEOUT_MS = 12_000;
+const PO_TOKEN_TIMEOUT_MS = 15_000;
 const BASIC_INFO_TIMEOUT_MS = 7_000;
 const PICK_AUDIO_TIMEOUT_MS = 5_000;
 const PROBE_TIMEOUT_MS = 5_000;

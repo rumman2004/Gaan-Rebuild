@@ -59,7 +59,9 @@ export function PoTokenHost() {
             reject(err);
           },
         });
-        const js = `(function(){if(typeof window.__baanRun==='function'){window.__baanRun(${reqId},${JSON.stringify(kind)},${JSON.stringify(payload)});}else if(window.ReactNativeWebView){window.ReactNativeWebView.postMessage(JSON.stringify({reqId:${reqId},ok:false,error:'BotGuard bridge not loaded'}));}})();true;`;
+        const safeJson = (v: unknown): string =>
+          JSON.stringify(v).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+        const js = `(function(){if(typeof window.__baanRun==='function'){window.__baanRun(${reqId},${safeJson(kind)},${safeJson(payload)});}else if(window.ReactNativeWebView){window.ReactNativeWebView.postMessage(JSON.stringify({reqId:${reqId},ok:false,error:'BotGuard bridge not loaded'}));}})();true;`;
         webRef.current?.injectJavaScript(js);
       });
     },
@@ -125,6 +127,9 @@ export function PoTokenHost() {
         javaScriptEnabled
         domStorageEnabled
         onLoadEnd={markReady}
+        onError={(ev) => {
+          console.warn("[GAAN] PoTokenHost WebView error:", ev.nativeEvent?.description ?? "load failed");
+        }}
         onMessage={onMessage}
       />
     </View>
@@ -136,9 +141,9 @@ const styles = StyleSheet.create({
     position: "absolute",
     width: 1,
     height: 1,
-    opacity: 0,
-    left: -100,
-    top: -100,
+    opacity: 0.01,
+    left: 0,
+    top: 0,
     overflow: "hidden",
   },
 });

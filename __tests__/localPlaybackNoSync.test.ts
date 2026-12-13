@@ -4,6 +4,7 @@ import * as persist from "../src/services/storage";
 import * as cloudSync from "../src/services/sync";
 import { engineBoot } from "../src/services/audio";
 import * as musicSvc from "../src/services/musicService";
+import * as audioBridge from "../src/services/audioBridge";
 import { getHome, installYoutubeJsEval, resetMusicSessionForTests, resolveStream } from "../src/services/musicService";
 import * as poTokenSvc from "../src/services/poToken";
 import { Innertube, Platform as YtPlatform } from "youtubei.js";
@@ -245,6 +246,78 @@ describe("independent per-device playback (no playback sync)", () => {
     }
   });
 
+  test("stale stream and native loads cannot clear buffering for a newer local track", async () => {
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((r) => (resolve = r));
+      return { promise, resolve };
+    };
+    const flush = async () => {
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    };
+
+    const resolutions = new Map([
+      ["stream-a", deferred<{ url: string; lufs: null }>()],
+      ["stream-b", deferred<{ url: string; lufs: null }>()],
+    ]);
+    const nativeLoads: { uri: string; pending: ReturnType<typeof deferred<void>> }[] = [];
+    const resolveSpy = jest.spyOn(musicSvc, "resolveStream").mockImplementation((id) => {
+      return resolutions.get(id)!.promise as never;
+    });
+    const pauseSpy = jest.spyOn(audioBridge, "pauseNativeDeck").mockResolvedValue();
+    const nativeSpy = jest.spyOn(audioBridge, "loadNativeDeck").mockImplementation(async (_deck, uri) => {
+      const pending = deferred<void>();
+      nativeLoads.push({ uri, pending });
+      await pending.promise;
+    });
+
+    try {
+      engineBoot();
+      usePlayer.getState().playQueue(
+        [
+          { id: "stream-a", title: "Stream A", artist: "Artist", duration: 180, thumb: "" },
+          { id: "stream-b", title: "Stream B", artist: "Artist", duration: 180, thumb: "" },
+          { id: "local-c", title: "Local C", artist: "Artist", duration: 180, thumb: "", localPath: "file:///local-c.m4a" },
+        ],
+        0
+      );
+      usePlayer.setState({ position: 180, buffered: 180 });
+      usePlayer.getState().next(true);
+      expect(usePlayer.getState().buffering).toBe(true);
+      expect(usePlayer.getState().position).toBe(0);
+      expect(usePlayer.getState().buffered).toBe(0);
+      expect(pauseSpy).toHaveBeenCalledWith("A");
+
+      resolutions.get("stream-a")!.resolve({ url: "https://audio/stream-a", lufs: null });
+      await flush();
+      expect(nativeSpy).not.toHaveBeenCalled();
+
+      resolutions.get("stream-b")!.resolve({ url: "https://audio/stream-b", lufs: null });
+      await flush();
+      expect(nativeLoads.map((load) => load.uri)).toContain("https://audio/stream-b");
+
+      usePlayer.getState().next(true);
+      await flush();
+      const streamLoad = nativeLoads.find((load) => load.uri === "https://audio/stream-b");
+      const localLoad = nativeLoads.find((load) => load.uri === "file:///local-c.m4a");
+      expect(streamLoad).toBeDefined();
+      expect(localLoad).toBeDefined();
+
+      streamLoad!.pending.resolve();
+      await flush();
+      expect(usePlayer.getState().buffering).toBe(true);
+
+      localLoad!.pending.resolve();
+      await flush();
+      expect(usePlayer.getState().buffering).toBe(false);
+      expect(usePlayer.getState().queue[usePlayer.getState().index]?.id).toBe("local-c");
+    } finally {
+      nativeSpy.mockRestore();
+      pauseSpy.mockRestore();
+      resolveSpy.mockRestore();
+    }
+  });
+
   test("getHome uses fast browse session without waiting for PO token or player decipherer", async () => {
     const poSpy = jest.spyOn(poTokenSvc, "getPoToken").mockImplementation(() => {
       throw new Error("should not run getPoToken for browse");
@@ -307,14 +380,17 @@ describe("independent per-device playback (no playback sync)", () => {
         error: null,
       })),
     }));
-    const sbClient = { from: jest.fn(() => ({ select: sbSelect })) };
+    const upsertSpy = jest.fn(async () => ({ error: null }));
+    const sbClient = { from: jest.fn(() => ({ select: sbSelect, upsert: upsertSpy })) };
     const authUserSpy = jest.spyOn(auth, "authenticatedUserId").mockReturnValue("11111111-1111-4111-8111-111111111111");
     const sbSpy = jest.spyOn(auth, "getSupabaseClient").mockReturnValue(sbClient as never);
     const writtenSpy = jest.fn();
     const offWritten = persist.onStoreWritten(writtenSpy);
 
     try {
+      await persist.writeData("library", null, { silent: true });
       cloudSync.resetSyncState("11111111-1111-4111-8111-111111111111");
+      await persist.drainWrites();
       const didSync = await cloudSync.syncIfRemoteNewer();
       expect(didSync).toBe(true);
       const saved = (await persist.readData("library")) as { state?: { liked?: { id: string }[] } } | null;
@@ -325,6 +401,50 @@ describe("independent per-device playback (no playback sync)", () => {
       sbSpy.mockRestore();
       authUserSpy.mockRestore();
       await persist.writeData("library", null, { silent: true });
+    }
+  });
+
+  test("getPoToken uses lightweight att/get challenge first instead of fetching homepage HTML", async () => {
+    const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    poTokenSvc.invalidatePoToken();
+    poTokenSvc.registerPoBridge({
+      runSnapshot: jest.fn(async () => "bg-snap-1"),
+      runMint: jest.fn(async () => "webpo-token-1"),
+    });
+    const urls: string[] = [];
+    const fetchMock = jest.fn(async (url: string) => {
+      urls.push(String(url));
+      if (String(url).includes("/att/get")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            bgChallenge: {
+              program: "prog",
+              globalName: "bg",
+              interpreterJavascript: { privateDoNotAccessOrElseSafeScriptWrappedValue: "window.bg={}" },
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(["ok", "integrity-token-value-at-least-40-characters-long"]),
+      };
+    });
+    Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: fetchMock });
+
+    try {
+      const token = await poTokenSvc.getPoToken("visitor-fast-1");
+      expect(token).toBe("webpo-token-1");
+      expect(urls.some((u) => u.includes("/att/get"))).toBe(true);
+      expect(urls.some((u) => u === "https://www.youtube.com")).toBe(false);
+    } finally {
+      poTokenSvc.registerPoBridge(null);
+      poTokenSvc.invalidatePoToken();
+      if (fetchDescriptor) Object.defineProperty(globalThis, "fetch", fetchDescriptor);
+      else Reflect.deleteProperty(globalThis, "fetch");
     }
   });
 });
