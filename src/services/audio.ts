@@ -779,8 +779,9 @@ async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): P
       }
       loadedId = track.id;
       applySpeed();
-      updateMediaSession(track, autoplay || usePlayer.getState().playing, startAt);
-      if (autoplay || usePlayer.getState().playing) {
+      const shouldPlay = usePlayer.getState().playing && (autoplay || loadedId === track.id);
+      updateMediaSession(track, shouldPlay, startAt);
+      if (shouldPlay) {
         await playNativeDeck(mainDeck);
         onStartedPlaying(track);
       } else {
@@ -818,8 +819,9 @@ async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): P
     }
     loadedId = track.id;
     applySpeed();
-    updateMediaSession(track, autoplay || usePlayer.getState().playing, startAt);
-    if (autoplay || usePlayer.getState().playing) {
+    const shouldPlay = usePlayer.getState().playing && (autoplay || loadedId === track.id);
+    updateMediaSession(track, shouldPlay, startAt);
+    if (shouldPlay) {
       await playNativeDeck(mainDeck);
       onStartedPlaying(track);
     } else {
@@ -832,7 +834,7 @@ async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): P
       if (seq === loadSeq) usePlayer.setState({ buffering: false });
       return;
     }
-    handleFailure(track, err);
+    handleFailure(track, err, forceRotate);
   }
 }
 
@@ -851,19 +853,25 @@ function onStartedPlaying(cur: Track): void {
   }
 }
 
-function handleFailure(track: Track, err?: unknown): void {
+function handleFailure(track: Track, err?: unknown, alreadyRotated = false): void {
   const errMsg = err instanceof Error ? err.message : String(err ?? "unknown error");
   console.warn(`[GAAN] playback failure for ${track.id}:`, errMsg);
   const state = usePlayer.getState();
-  if (state.queue[state.index]?.id !== track.id) return;
+  if (state.queue[state.index]?.id !== track.id) {
+    usePlayer.setState({ buffering: false });
+    return;
+  }
   usePlayer.setState({ buffering: false });
   if (!state.playing) return;
   const deckAt = deckPos[mainDeck];
   const at = deckAt > 1 ? deckAt : state.position;
-  if (retryCount < 1 || at - retriedAt > 30) {
+  // Retry only if this track was not already through a full stream rotation (e.g. a stale cached URL or mid-stream drop)
+  const retryable = !alreadyRotated && (retryCount < 1 || at - retriedAt > 30);
+  if (retryable && !(err instanceof Error && err.message.startsWith("Stream resolution failed:"))) {
     retryCount += 1;
     retriedAt = at;
     pendingSeek = at;
+    usePlayer.setState({ buffering: true });
     void loadUrl(track, true, true);
     return;
   }

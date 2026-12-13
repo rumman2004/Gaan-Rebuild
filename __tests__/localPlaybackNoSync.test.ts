@@ -1,8 +1,10 @@
 import * as auth from "../src/services/auth";
 import * as roomsSvc from "../src/services/rooms";
 import { engineBoot } from "../src/services/audio";
-import { installYoutubeJsEval } from "../src/services/musicService";
-import { Platform as YtPlatform } from "youtubei.js";
+import * as musicSvc from "../src/services/musicService";
+import { installYoutubeJsEval, resolveStream } from "../src/services/musicService";
+import * as poTokenSvc from "../src/services/poToken";
+import { Innertube, Platform as YtPlatform } from "youtubei.js";
 import {
   classifyPlayOutcome,
   createClientEventId,
@@ -151,5 +153,92 @@ describe("independent per-device playback (no playback sync)", () => {
       { n: "abc", sig: "xyz" }
     );
     expect(out).toEqual({ n: "abc_dec", sig: "xyz_sig" });
+  });
+
+  test("resolveStream falls back cleanly when player init fails and a client hangs", async () => {
+    const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    const poSpy = jest.spyOn(poTokenSvc, "getPoToken").mockRejectedValue(new Error("no webview in test"));
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => undefined);
+
+    const mockBasicInfo = jest.fn(async (_id: string, opts: { client?: string }) => {
+      if (opts?.client === "VISIONOS") {
+        // Simulate stalled client that never settles
+        return new Promise(() => undefined);
+      }
+      return {
+        playability_status: { status: "OK" },
+        streaming_data: {
+          adaptive_formats: [
+            {
+              itag: 140,
+              has_audio: true,
+              has_video: false,
+              bitrate: 128000,
+              mime_type: 'audio/mp4; codecs="mp4a.40.2"',
+              url: "https://cdn.example.com/audio.m4a",
+            },
+          ],
+        },
+      };
+    });
+
+    const createSpy = jest.spyOn(Innertube, "create").mockImplementation((async (opts?: { retrieve_player?: boolean }) => {
+      if (opts?.retrieve_player) {
+        throw new Error("player JS init failed");
+      }
+      return {
+        session: { context: { client: { visitorData: "vd-test", gl: "IN", hl: "en" } } },
+        getBasicInfo: mockBasicInfo,
+      };
+    }) as never);
+
+    const fetchMock = jest.fn(async () => ({
+      ok: true,
+      status: 206,
+      arrayBuffer: async () => new ArrayBuffer(32),
+    }));
+    Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: fetchMock });
+
+    try {
+      jest.useFakeTimers();
+      const pending = resolveStream("vid-stall-1", true);
+      // Advance past BASIC_INFO_TIMEOUT_MS (7000ms) so VISIONOS stall yields to IOS
+      await jest.advanceTimersByTimeAsync(7_500);
+      const stream = await pending;
+      expect(stream.url).toBe("https://cdn.example.com/audio.m4a");
+      expect(mockBasicInfo).toHaveBeenCalledWith("vid-stall-1", expect.objectContaining({ client: "VISIONOS" }));
+      expect(mockBasicInfo).toHaveBeenCalledWith("vid-stall-1", expect.objectContaining({ client: "IOS" }));
+    } finally {
+      jest.useRealTimers();
+      if (fetchDescriptor) Object.defineProperty(globalThis, "fetch", fetchDescriptor);
+      else Reflect.deleteProperty(globalThis, "fetch");
+      createSpy.mockRestore();
+      poSpy.mockRestore();
+      warnSpy.mockRestore();
+      logSpy.mockRestore();
+    }
+  });
+
+  test("audio engine clears buffering when stream resolution fails instead of staying stuck loading", async () => {
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const resolveSpy = jest
+      .spyOn(musicSvc, "resolveStream")
+      .mockRejectedValue(new Error("Stream resolution failed: Offline"));
+    try {
+      engineBoot();
+      usePlayer.getState().playQueue(
+        [{ id: "vid-fail-1", title: "Offline Track", artist: "Artist", duration: 180, thumb: "" }],
+        0
+      );
+      expect(usePlayer.getState().buffering).toBe(true);
+
+      await new Promise((r) => setTimeout(r, 20));
+      expect(usePlayer.getState().buffering).toBe(false);
+      expect(resolveSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      resolveSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
   });
 });

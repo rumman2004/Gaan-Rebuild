@@ -124,6 +124,29 @@ function displayLanguage(): string {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+const INNERTUBE_BOOTSTRAP_TIMEOUT_MS = 12_000;
+const INNERTUBE_PLAYER_TIMEOUT_MS = 15_000;
+const PO_TOKEN_TIMEOUT_MS = 12_000;
+const BASIC_INFO_TIMEOUT_MS = 7_000;
+const PICK_AUDIO_TIMEOUT_MS = 5_000;
+const PROBE_TIMEOUT_MS = 5_000;
+const PIPED_TIMEOUT_MS = 6_000;
+const RESOLVE_BUDGET_MS = 35_000;
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function withRetry<T>(fn: () => Promise<T>, attempts = 2, delayMs = 600): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 0; attempt < attempts; attempt++) {
@@ -143,19 +166,23 @@ async function createSession(): Promise<any> {
   // the bootstrap so visitor data and content context agree on the region.
   const market = resolveDeviceMarket();
   // Phase 1: bootstrap session just to obtain visitor data.
-  const bootstrap = await Innertube.create({
-    retrieve_player: false,
-    enable_session_cache: false,
-    location: market.country,
-    lang: displayLanguage(),
-  });
+  const bootstrap = await withTimeout(
+    Innertube.create({
+      retrieve_player: false,
+      enable_session_cache: false,
+      location: market.country,
+      lang: displayLanguage(),
+    }),
+    INNERTUBE_BOOTSTRAP_TIMEOUT_MS,
+    "Innertube bootstrap"
+  );
   const visitorData: string | undefined = bootstrap?.session?.context?.client?.visitorData;
 
-  // Phase 2: mint a PO token bound to that visitor data.
+  // Phase 2: mint a PO token bound to that visitor data (bounded so BotGuard never stalls playback).
   let poToken: string | undefined;
   if (visitorData) {
     try {
-      poToken = await getPoToken(visitorData);
+      poToken = await withTimeout(getPoToken(visitorData), PO_TOKEN_TIMEOUT_MS, "PO token minting");
       console.log("[GAAN] PO token ready");
     } catch (err) {
       console.warn(
@@ -166,14 +193,40 @@ async function createSession(): Promise<any> {
   }
 
   // Phase 3: the real session, with visitor data + PO token attached.
-  const yt = await Innertube.create({
-    retrieve_player: true,
-    enable_session_cache: false,
-    visitor_data: visitorData,
-    po_token: poToken,
-    location: market.country,
-    lang: displayLanguage(),
-  });
+  // If retrieving/parsing the web player JS fails or times out, fall back to a
+  // lightweight session so plain-URL clients (VISIONOS, IOS, ANDROID_VR) still play.
+  let yt: any;
+  try {
+    yt = await withTimeout(
+      Innertube.create({
+        retrieve_player: true,
+        enable_session_cache: false,
+        visitor_data: visitorData,
+        po_token: poToken,
+        location: market.country,
+        lang: displayLanguage(),
+      }),
+      INNERTUBE_PLAYER_TIMEOUT_MS,
+      "Innertube player init"
+    );
+  } catch (err) {
+    console.warn(
+      "[GAAN] player init failed, continuing without signature decipherer:",
+      err instanceof Error ? err.message : err
+    );
+    yt = await withTimeout(
+      Innertube.create({
+        retrieve_player: false,
+        enable_session_cache: false,
+        visitor_data: visitorData,
+        po_token: poToken,
+        location: market.country,
+        lang: displayLanguage(),
+      }),
+      INNERTUBE_BOOTSTRAP_TIMEOUT_MS,
+      "Innertube fallback session"
+    );
+  }
   (yt as any).__visitorData = visitorData;
   (yt as any).__poToken = poToken;
   (yt as any).__market = market.country;
@@ -1126,7 +1179,7 @@ async function probeUrl(url: string): Promise<boolean> {
     const res = await fetchTimeout(
       url,
       { headers: { "User-Agent": UA, Range: "bytes=0-65535" } },
-      10_000
+      PROBE_TIMEOUT_MS
     );
     if (res.status !== 206 && res.status !== 200) return false;
     try {
@@ -1144,7 +1197,11 @@ async function resolveViaPiped(videoId: string): Promise<string> {
   if (!/^[\w-]{6,20}$/.test(videoId)) throw new Error("Invalid video id");
   for (const base of PIPED_INSTANCES) {
     try {
-      const res = await fetchTimeout(`${base}/streams/${videoId}`, { headers: { "User-Agent": UA } }, 12_000);
+      const res = await fetchTimeout(
+        `${base}/streams/${videoId}`,
+        { headers: { "User-Agent": UA } },
+        PIPED_TIMEOUT_MS
+      );
       if (!res.ok) continue;
       const data: any = await res.json();
       const audio: any[] = (data?.audioStreams ?? []).filter((s: any) => typeof s?.url === "string");
@@ -1203,16 +1260,23 @@ export function resolveStream(
   const pin = resolveCache.get(key)?.value;
   const run = (async (): Promise<ResolvedStream> => {
     let lastErr: unknown = null;
+    const deadline = Date.now() + RESOLVE_BUDGET_MS;
 
     // Two rounds: the second one runs on a freshly built session (new PO token).
     for (let round = 0; round < 2; round++) {
+      if (round > 0 && Date.now() >= deadline) break;
       const yt = await getYT();
       const poToken: string | undefined = (yt as any).__poToken;
       for (let i = 0; i < STREAM_CLIENTS.length; i++) {
+        if (i > 0 && Date.now() >= deadline) break;
         const idx = (preferredClientIdx + i) % STREAM_CLIENTS.length;
         const client = STREAM_CLIENTS[idx];
         try {
-          const info = await yt.getBasicInfo(videoId, { client, po_token: poToken });
+          const info = await withTimeout<any>(
+            yt.getBasicInfo(videoId, { client, po_token: poToken }),
+            BASIC_INFO_TIMEOUT_MS,
+            `getBasicInfo(${client})`
+          );
           const sd: any = info?.streaming_data;
           const audioOnly: any[] = (sd?.adaptive_formats ?? []).filter(
             (f: any) => f?.has_audio && !f?.has_video
@@ -1220,9 +1284,13 @@ export function resolveStream(
           console.log(
             `[GAAN] stream ${client}: playability=${String((info as any)?.playability_status?.status ?? "?")} audio=${audioOnly.length} plainUrl=${audioOnly.filter((f: any) => typeof f.url === "string").length} sig=${audioOnly.filter((f: any) => typeof f.signature_cipher === "string" || typeof f.cipher === "string").length} hls=${sd?.hls_manifest_url ? "y" : "n"}`
           );
-          const picked = await pickAudio(info, yt, maxKbps, mp4Only, pin);
+          const picked = await withTimeout(
+            pickAudio(info, yt, maxKbps, mp4Only, pin),
+            PICK_AUDIO_TIMEOUT_MS,
+            `pickAudio(${client})`
+          );
           if (!picked) throw new Error(`no audio format for client ${client}`);
-          // Validate from the same network path the proxy will use; a bad URL
+          // Validate from the same network path the player will use; a bad URL
           // (e.g. SABR-gated) moves us to the next client instead of failing
           // at the media element.
           if (!(await probeUrl(picked.url))) throw new Error(`stream rejected for client ${client}`);
@@ -1240,9 +1308,13 @@ export function resolveStream(
           return value;
         } catch (err) {
           lastErr = err;
+          console.warn(
+            `[GAAN] stream ${client} failed:`,
+            err instanceof Error ? err.message : err
+          );
         }
       }
-      if (round === 0) {
+      if (round === 0 && Date.now() < deadline) {
         console.warn(
           "[GAAN] all clients failed, rebuilding session with a fresh PO token:",
           lastErr instanceof Error ? lastErr.message : lastErr
@@ -1263,7 +1335,8 @@ export function resolveStream(
       lastErr = err;
     }
 
-    throw lastErr instanceof Error ? lastErr : new Error("Could not resolve a playable audio stream");
+    const reason = lastErr instanceof Error ? lastErr.message : "Could not resolve a playable audio stream";
+    throw new Error(`Stream resolution failed: ${reason}`);
   })();
   resolving.set(key, run);
   // Drop the in-flight entry once settled; the side chain swallows the

@@ -12,32 +12,63 @@ type TypedWebView = WebView<Record<string, never>>;
 export function PoTokenHost() {
   const webRef = useRef<TypedWebView>(null);
   const seqRef = useRef(0);
+  const readyRef = useRef(false);
+  const readyWaitersRef = useRef<(() => void)[]>([]);
   const pendingRef = useRef(new Map<number, { resolve: (v: string) => void; reject: (e: Error) => void }>());
 
-  const callWebView = useCallback((kind: "snapshot" | "mint", payload: unknown): Promise<string> => {
+  const markReady = useCallback(() => {
+    if (readyRef.current) return;
+    readyRef.current = true;
+    while (readyWaitersRef.current.length) {
+      readyWaitersRef.current.shift()?.();
+    }
+  }, []);
+
+  const waitUntilReady = useCallback((timeoutMs = 4_000): Promise<void> => {
+    if (readyRef.current) return Promise.resolve();
     return new Promise((resolve, reject) => {
-      const reqId = ++seqRef.current;
       const timer = setTimeout(() => {
-        pendingRef.current.delete(reqId);
-        reject(new Error(`BotGuard ${kind} timed out`));
-      }, 25_000);
-      pendingRef.current.set(reqId, {
-        resolve: (val) => {
-          clearTimeout(timer);
-          resolve(val);
-        },
-        reject: (err) => {
-          clearTimeout(timer);
-          reject(err);
-        },
-      });
-      const js = `window.__baanRun && window.__baanRun(${reqId}, ${JSON.stringify(kind)}, ${JSON.stringify(payload)}); true;`;
-      webRef.current?.injectJavaScript(js);
+        const idx = readyWaitersRef.current.indexOf(onReady);
+        if (idx >= 0) readyWaitersRef.current.splice(idx, 1);
+        reject(new Error("BotGuard WebView did not finish loading"));
+      }, timeoutMs);
+      const onReady = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      readyWaitersRef.current.push(onReady);
     });
   }, []);
 
+  const callWebView = useCallback(
+    async (kind: "snapshot" | "mint", payload: unknown): Promise<string> => {
+      await waitUntilReady();
+      return new Promise((resolve, reject) => {
+        const reqId = ++seqRef.current;
+        const timer = setTimeout(() => {
+          pendingRef.current.delete(reqId);
+          reject(new Error(`BotGuard ${kind} timed out`));
+        }, 12_000);
+        pendingRef.current.set(reqId, {
+          resolve: (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+          reject: (err) => {
+            clearTimeout(timer);
+            reject(err);
+          },
+        });
+        const js = `(function(){if(typeof window.__baanRun==='function'){window.__baanRun(${reqId},${JSON.stringify(kind)},${JSON.stringify(payload)});}else if(window.ReactNativeWebView){window.ReactNativeWebView.postMessage(JSON.stringify({reqId:${reqId},ok:false,error:'BotGuard bridge not loaded'}));}})();true;`;
+        webRef.current?.injectJavaScript(js);
+      });
+    },
+    [waitUntilReady]
+  );
+
   useEffect(() => {
     const pending = pendingRef.current;
+    const waiters = readyWaitersRef.current;
     registerPoBridge({
       runSnapshot(args) {
         return callWebView("snapshot", args);
@@ -47,7 +78,9 @@ export function PoTokenHost() {
       },
     });
     return () => {
+      readyRef.current = false;
       registerPoBridge(null);
+      waiters.length = 0;
       for (const p of pending.values()) {
         p.reject(new Error("PoTokenHost unmounted"));
       }
@@ -57,7 +90,17 @@ export function PoTokenHost() {
 
   const onMessage = (e: WebViewMessageEvent) => {
     try {
-      const msg = JSON.parse(e.nativeEvent.data) as { reqId?: number; ok?: boolean; result?: string; error?: string };
+      const msg = JSON.parse(e.nativeEvent.data) as {
+        type?: string;
+        reqId?: number;
+        ok?: boolean;
+        result?: string;
+        error?: string;
+      };
+      if (msg.type === "ready") {
+        markReady();
+        return;
+      }
       if (typeof msg.reqId !== "number") return;
       const p = pendingRef.current.get(msg.reqId);
       if (!p) return;
@@ -81,6 +124,7 @@ export function PoTokenHost() {
         originWhitelist={["*"]}
         javaScriptEnabled
         domStorageEnabled
+        onLoadEnd={markReady}
         onMessage={onMessage}
       />
     </View>
