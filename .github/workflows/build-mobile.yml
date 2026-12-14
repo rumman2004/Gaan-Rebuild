@@ -198,6 +198,7 @@ jobs:
             if [ "${{ steps.signing.outputs.custom_signing }}" = "true" ]; then
               GRADLE_ARGS+=(
                 "-Pandroid.injected.signing.store.file=${{ github.workspace }}/android/app/release.keystore"
+                "-Pandroid.injected.signing.store.type=PKCS12"
                 "-Pandroid.injected.signing.store.password=${KEYSTORE_PASS}"
                 "-Pandroid.injected.signing.key.alias=${KEY_ALIAS}"
                 "-Pandroid.injected.signing.key.password=${KEY_PASS:-$KEYSTORE_PASS}"
@@ -209,6 +210,7 @@ jobs:
             if [ "${{ steps.signing.outputs.custom_signing }}" = "true" ]; then
               ARM64_ARGS+=(
                 "-Pandroid.injected.signing.store.file=${{ github.workspace }}/android/app/release.keystore"
+                "-Pandroid.injected.signing.store.type=PKCS12"
                 "-Pandroid.injected.signing.store.password=${KEYSTORE_PASS}"
                 "-Pandroid.injected.signing.key.alias=${KEY_ALIAS}"
                 "-Pandroid.injected.signing.key.password=${KEY_PASS:-$KEYSTORE_PASS}"
