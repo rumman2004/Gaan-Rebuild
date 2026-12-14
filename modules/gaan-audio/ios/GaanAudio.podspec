@@ -19,6 +19,9 @@ Pod::Spec.new do |s|
 
   s.frameworks = 'AVFoundation', 'AudioToolbox', 'MediaToolbox', 'MediaPlayer', 'Accelerate', 'WebKit', 'ImageIO', 'CoreGraphics', 'UIKit'
   s.source_files = "**/*.{h,m,swift}"
+  s.resource_bundles = {
+    'GaanAudio' => ['Resources/Gaan-logo.png']
+  }
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES'
   }

@@ -1,6 +1,9 @@
 import type { ExpoConfig, ConfigContext } from "expo/config";
 import pkg from "./package.json";
 
+const [versionMajor = 0, versionMinor = 0, versionPatch = 0] = pkg.version.split(".").map(Number);
+const androidVersionCode = versionMajor * 1_000_000 + versionMinor * 1_000 + versionPatch;
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: "Gaan",
@@ -25,6 +28,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: "com.gaan.music",
+    versionCode: androidVersionCode,
+    permissions: ["REQUEST_INSTALL_PACKAGES"],
     adaptiveIcon: {
       foregroundImage: "./assets/adaptive-foreground.png",
       backgroundImage: "./assets/adaptive-background.png",
@@ -75,6 +80,67 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       {
         photosPermission: "Allow GAAN to access your Photos to choose a profile picture.",
         cameraPermission: "Allow GAAN to use the Camera to take a profile picture.",
+      },
+    ],
+    [
+      "expo-widgets",
+      {
+        enableAndroid: true,
+        widgets: [
+          {
+            name: "GaanTurntable",
+            displayName: "GAAN Turntable",
+            description: "A turntable whose tonearm follows your song.",
+            ios: {
+              supportedFamilies: ["systemMedium"],
+              initialLayout: "./src/widgets/GaanTurntableWidget.ios.tsx",
+            },
+            android: {
+              minWidth: 250,
+              minHeight: 110,
+              targetCellWidth: 4,
+              targetCellHeight: 2,
+              resizeMode: "horizontal",
+              initialLayout: "./src/widgets/GaanTurntableWidget.android.tsx",
+            },
+          },
+          {
+            name: "GaanRecord",
+            displayName: "GAAN Record",
+            description: "Tap the record to play or pause.",
+            ios: {
+              supportedFamilies: ["systemSmall", "systemLarge"],
+              initialLayout: "./src/widgets/GaanRecordWidget.ios.tsx",
+            },
+            android: {
+              minWidth: 110,
+              minHeight: 110,
+              targetCellWidth: 2,
+              targetCellHeight: 2,
+              resizeMode: "both",
+              initialLayout: "./src/widgets/GaanRecordWidget.android.tsx",
+            },
+          },
+          {
+            name: "GaanCompact",
+            displayName: "GAAN Compact",
+            description: "Cover, progress and controls in a slim bar.",
+            ios: {
+              supportedFamilies: ["systemMedium"],
+              // The cover circle bleeds off the left edge, so the widget manages its own padding.
+              contentMarginsDisabled: true,
+              initialLayout: "./src/widgets/GaanCompactWidget.ios.tsx",
+            },
+            android: {
+              minWidth: 250,
+              minHeight: 110,
+              targetCellWidth: 4,
+              targetCellHeight: 2,
+              resizeMode: "horizontal",
+              initialLayout: "./src/widgets/GaanCompactWidget.android.tsx",
+            },
+          },
+        ],
       },
     ],
     "./plugins/withGaanMedia",

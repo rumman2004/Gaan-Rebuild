@@ -148,10 +148,12 @@ internal object GaanAudioAnalyzer {
     durationHintSec: Double
   ): Map<String, Any?>? {
     if (durationHintSec > 20 * 60) return null
+    val parsed = Uri.parse(uriStr)
+    val scheme = parsed.scheme?.lowercase()
+    if (scheme == "http" || scheme == "https") return null
     val extractor = MediaExtractor()
     var codec: MediaCodec? = null
     try {
-      val parsed = Uri.parse(uriStr)
       if (parsed.scheme == "content") {
         extractor.setDataSource(context, parsed, null)
       } else if (parsed.scheme == "file") {
@@ -187,14 +189,18 @@ internal object GaanAudioAnalyzer {
       codec.configure(format, null, null, 0)
       codec.start()
 
-      val samples = ArrayList<Float>(1024 * 256)
+      val chunkSize = 16384
+      val chunks = ArrayList<FloatArray>(32)
+      var curChunk = FloatArray(chunkSize)
+      var curLen = 0
+      var totalSamples = 0
       val maxSamples = (20 * 60 * effectiveSr).toInt()
       val info = MediaCodec.BufferInfo()
       var inputDone = false
       var outputDone = false
       var phaseCounter = 0
 
-      while (!outputDone && samples.size < maxSamples) {
+      while (!outputDone && totalSamples < maxSamples) {
         if (!inputDone) {
           val inIdx = codec.dequeueInputBuffer(5000)
           if (inIdx >= 0) {
@@ -217,11 +223,19 @@ internal object GaanAudioAnalyzer {
             outBuf.position(info.offset)
             outBuf.limit(info.offset + info.size)
             val sBuf = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-            while (sBuf.remaining() >= srcCh && samples.size < maxSamples) {
+            while (sBuf.remaining() >= srcCh && totalSamples < maxSamples) {
               var acc = 0f
               for (c in 0 until srcCh) acc += sBuf.get() / 32768f
               val mono = acc / srcCh
-              if (phaseCounter++ % decimate == 0) samples.add(mono)
+              if (phaseCounter++ % decimate == 0) {
+                if (curLen == chunkSize) {
+                  chunks.add(curChunk)
+                  curChunk = FloatArray(chunkSize)
+                  curLen = 0
+                }
+                curChunk[curLen++] = mono
+                totalSamples++
+              }
             }
           }
           codec.releaseOutputBuffer(outIdx, false)
@@ -229,8 +243,14 @@ internal object GaanAudioAnalyzer {
         }
       }
 
-      if (samples.isEmpty()) return null
-      val pcm = FloatArray(samples.size) { samples[it] }
+      if (totalSamples == 0) return null
+      val pcm = FloatArray(totalSamples)
+      var offset = 0
+      for (chunk in chunks) {
+        System.arraycopy(chunk, 0, pcm, offset, chunk.size)
+        offset += chunk.size
+      }
+      if (curLen > 0) System.arraycopy(curChunk, 0, pcm, offset, curLen)
       return analysePcm(pcm, effectiveSr)
     } catch (_: Throwable) {
       return null

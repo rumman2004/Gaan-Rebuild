@@ -34,6 +34,10 @@ Prebuilt installers are published on **[GitHub Releases](https://github.com/rumm
 
 ---
 
+## Documentation
+
+Project plans, component references, platform parity, backend notes, and design documents are organized in the [documentation index](docs/README.md).
+
 ## Architecture
 
 - **Framework**: Expo SDK 58 (`expo-dev-client` + `expo prebuild`), React Native `0.88`, TypeScript (`strict: true`)
@@ -42,7 +46,7 @@ Prebuilt installers are published on **[GitHub Releases](https://github.com/rumm
   - **Android (Kotlin)**: Dual Media3 `ExoPlayer` decks, `DynamicsProcessing` 10-band EQ + post-EQ limiter, `Visualizer` 32-band FFT, `GaanPlaybackService` foreground media notification (`MediaSessionCompat`), audio output routing, `MediaMetadataRetriever` metadata/artwork extraction, and `CookieManager` bridge.
   - **iOS (Swift)**: Dual `AVPlayer` decks with `MTAudioProcessingTap` DSP (`AVAudioUnitEQ`, soft limiter, `vDSP` 32-band FFT), `MPNowPlayingInfoCenter` / `MPRemoteCommandCenter` controls, `AVRoutePickerView` AirPlay sheet, `AVAsset` tag extraction, and `WKWebsiteDataStore` bridge.
 
-> For migration and feature parity details, see [COMPONENTS.md](COMPONENTS.md), [MIGRATION_NOTES.md](MIGRATION_NOTES.md), [PARITY_CHECKLIST.md](PARITY_CHECKLIST.md), and [PROGRESS.md](PROGRESS.md).
+> For migration and feature parity details, see [COMPONENTS.md](docs/COMPONENTS.md), [MIGRATION_NOTES.md](docs/MIGRATION_NOTES.md), [PARITY_CHECKLIST.md](docs/PARITY_CHECKLIST.md), and [PROGRESS.md](docs/PROGRESS.md).
 
 ---
 
@@ -56,7 +60,7 @@ Configure under **Settings -> Secrets and variables -> Actions**:
 
 | Secret | Required | Description |
 |---|---|---|
-| `ENV_FILE` | Alternative to individual keys | Full `.env` contents (see [`.env.example`](.env.example)) |
+| `ENV_FILE` | Alternative to individual keys | Full `.env` contents using the variable names listed below |
 | `GAAN_SUPABASE_URL` | Yes (if not using `ENV_FILE`) | Supabase project URL for auth, sync, and Rooms |
 | `GAAN_SUPABASE_KEY` | Yes (if not using `ENV_FILE`) | Supabase publishable/anon key |
 | `GAAN_YOUTUBE_API_KEY` | Optional | Optional build-time PO-token key |
@@ -74,9 +78,8 @@ Configure under **Settings -> Secrets and variables -> Actions**:
 ### Setup
 ```bash
 npm install
-cp .env.example .env
 ```
-Populate `.env` with `GAAN_SUPABASE_URL` and `GAAN_SUPABASE_KEY`. The app refuses to start when either is missing or targets another Supabase project. Never commit `.env`.
+Create a local `.env` containing `GAAN_SUPABASE_URL` and `GAAN_SUPABASE_KEY`; add `GAAN_YOUTUBE_API_KEY` only if you use that optional feature. The app refuses to start when either Supabase value is missing or targets another project. Never commit `.env`.
 
 The desktop and mobile apps share the same Supabase project and contract. The canonical backend map and contract-check instructions are in the [desktop BACKEND.md](https://github.com/rumman2004/Gaan-Desktop/blob/main/BACKEND.md).
 

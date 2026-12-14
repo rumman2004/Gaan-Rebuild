@@ -126,7 +126,12 @@ function buildCuratorPrompt(profile: TasteProfile | null): { prompt: string; buc
   const prompt = JSON.stringify({
     timeOfDay: period,
     language: settings.matchLanguage || null,
-    taste: compactTasteSummary(profile),
+    taste: {
+      ...compactTasteSummary(profile),
+      likedSongs: (profile?.liked ?? []).slice(0, 6).map(({ title, artist }) => ({ title, artist })),
+      searchInterests: (profile?.searches ?? []).slice(0, 5),
+    },
+    recentlyPlayedToAvoid: (profile?.recentlyPlayed ?? []).slice(0, 10).map(({ title, artist }) => ({ title, artist })),
     count: 8,
   });
 
@@ -158,7 +163,7 @@ export async function curateHomePicks(
     useAIHomePicks.setState({ loading: true, error: null });
     try {
       const systemPrompt =
-        'You are a world-class music editorial curator (Spotify/Apple Music standard). Return strictly valid JSON with "headline", "subtitle", and "songs".';
+        'You are GAAN’s personal music curator. Use the listener signals to make specific, varied suggestions; avoid recently played songs. Return strictly valid JSON with "headline", "subtitle", and a "songs" array containing title, artist, reason, and mood.';
       const result = await queryAiJson<AIHomePayload>(systemPrompt, prompt);
       if (!result || !Array.isArray(result.data?.songs) || result.data.songs.length === 0) {
         useAIHomePicks.setState({ loading: false });

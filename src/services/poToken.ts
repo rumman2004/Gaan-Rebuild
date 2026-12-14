@@ -251,6 +251,13 @@ export async function getPoToken(visitorData: string): Promise<string> {
   return (await minting).poToken;
 }
 
+export function getCachedPoToken(): string | undefined {
+  if (cached && Date.now() - cached.mintedAt < TOKEN_TTL_MS) {
+    return cached.poToken;
+  }
+  return undefined;
+}
+
 export function invalidatePoToken(): void {
   cached = null;
 }

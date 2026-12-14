@@ -137,6 +137,7 @@ let loadedId: string | null = null;
 let historyForId: string | null = null;
 let advancingToId: string | null = null;
 let pendingSeek = 0;
+let pendingSeekSync: { deck: DeckId; target: number; at: number } | null = null;
 let retryCount = 0;
 let retriedAt = -Infinity;
 let consecutiveFailures = 0;
@@ -425,9 +426,10 @@ async function beginFade(nextTrack: Track, fadeMs: number): Promise<void> {
   const stale = (): boolean => token !== transitionToken;
   try {
     const local = !!nextTrack.localPath || nextTrack.id.startsWith("local:");
-    const uri = local
-      ? nextTrack.localPath ?? localTrackUrl(nextTrack.id)
-      : (await resolveStream(nextTrack.id, false, STREAM_MAX_KBPS[useSettings.getState().streamingQuality])).url;
+    const resolvedNext = local
+      ? null
+      : await resolveStream(nextTrack.id, false, STREAM_MAX_KBPS[useSettings.getState().streamingQuality]);
+    const uri = local ? nextTrack.localPath ?? localTrackUrl(nextTrack.id) : resolvedNext?.url ?? null;
     if (!uri) throw new Error("next track has no source");
     if (local) levelLocal(nextTrack);
     else void fetchLoudness(nextTrack);
@@ -457,7 +459,7 @@ async function beginFade(nextTrack: Track, fadeMs: number): Promise<void> {
 
     deckUri[stand] = uri;
     deckEnded[stand] = false;
-    await loadNativeDeck(stand, uri, local ? {} : STREAM_HEADERS, plan.inAt);
+    await loadNativeDeck(stand, uri, local ? {} : resolvedNext?.headers ?? STREAM_HEADERS, plan.inAt);
     if (stale()) {
       void stopNativeDeck(stand);
       deckUri[stand] = null;
@@ -727,6 +729,7 @@ async function loadTrack(track: Track | null, autoplay: boolean): Promise<void> 
   transitionToken += 1;
   armed = null;
   if (!track) {
+    pendingSeekSync = null;
     loadedId = null;
     historyForId = null;
     deckUri[mainDeck] = null;
@@ -737,6 +740,10 @@ async function loadTrack(track: Track | null, autoplay: boolean): Promise<void> 
     updateMediaSession(null, false, 0);
     return;
   }
+  // Stop the outgoing song as soon as the queue selection changes. Stream resolution can take
+  // time, and leaving the old deck playing during that wait makes Next feel delayed.
+  pendingSeekSync = null;
+  void pauseNativeDeck(mainDeck);
   loadedId = null;
   mainPlaying = false;
   historyForId = null;
@@ -744,7 +751,7 @@ async function loadTrack(track: Track | null, autoplay: boolean): Promise<void> 
   retryCount = 0;
   retriedAt = -Infinity;
   pendingSeek = usePlayer.getState().position;
-  usePlayer.setState({ buffering: true, error: null, duration: track.duration || 0 });
+  usePlayer.setState({ position: 0, buffered: 0, buffering: true, error: null, duration: track.duration || 0 });
   analyse(track);
   const promise = loadUrl(track, autoplay, false).finally(() => {
     if (loadingTask?.promise === promise) loadingTask = null;
@@ -773,10 +780,7 @@ async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): P
       deckPos[mainDeck] = startAt;
       deckDur[mainDeck] = track.duration || 0;
       await loadNativeDeck(mainDeck, src, {}, startAt);
-      if (seq !== loadSeq) {
-        usePlayer.setState({ buffering: false });
-        return;
-      }
+      if (seq !== loadSeq) return;
       loadedId = track.id;
       applySpeed();
       const shouldPlay = usePlayer.getState().playing && (autoplay || loadedId === track.id);
@@ -812,11 +816,8 @@ async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): P
     deckEnded[mainDeck] = false;
     deckPos[mainDeck] = startAt;
     deckDur[mainDeck] = track.duration || 0;
-    await loadNativeDeck(mainDeck, resolved.url, STREAM_HEADERS, startAt);
-    if (seq !== loadSeq) {
-      usePlayer.setState({ buffering: false });
-      return;
-    }
+    await loadNativeDeck(mainDeck, resolved.url, resolved.headers ?? STREAM_HEADERS, startAt);
+    if (seq !== loadSeq) return;
     loadedId = track.id;
     applySpeed();
     const shouldPlay = usePlayer.getState().playing && (autoplay || loadedId === track.id);
@@ -865,8 +866,9 @@ function handleFailure(track: Track, err?: unknown, alreadyRotated = false): voi
   if (!state.playing) return;
   const deckAt = deckPos[mainDeck];
   const at = deckAt > 1 ? deckAt : state.position;
-  // Retry only if this track was not already through a full stream rotation (e.g. a stale cached URL or mid-stream drop)
-  const retryable = !alreadyRotated && (retryCount < 1 || at - retriedAt > 30);
+  // Retry when a track hasn't exhausted stream client rotation yet (e.g. ExoPlayer HTTP 403 Source error).
+  const maxRetries = errMsg.includes("Source error") ? 2 : 1;
+  const retryable = !alreadyRotated && (retryCount < maxRetries || at - retriedAt > 30);
   if (retryable && !(err instanceof Error && err.message.startsWith("Stream resolution failed:"))) {
     retryCount += 1;
     retriedAt = at;
@@ -948,9 +950,23 @@ export function initAudioEngine(): void {
     deckPos[d] = ev.position;
     if (ev.duration > 0) deckDur[d] = ev.duration;
     if (d !== mainDeck) return;
+    const state = usePlayer.getState();
+    const cur = state.queue[state.index];
+    // Ignore late ticks from the outgoing item while its replacement is resolving/loading.
+    if (!cur || loadedId !== cur.id) return;
+    const pending = pendingSeekSync;
+    if (pending?.deck === d) {
+      if (Math.abs(ev.position - pending.target) <= 1.25) {
+        pendingSeekSync = null;
+      } else if (nowMs() - pending.at < 1800) {
+        // Native players may emit one or more old-position ticks before applying the seek.
+        return;
+      } else {
+        pendingSeekSync = null;
+      }
+    }
     usePlayer.getState()._setTime(ev.position, ev.duration > 0 ? ev.duration : undefined);
     usePlayer.getState()._setBuffering(false);
-    const cur = usePlayer.getState().queue[usePlayer.getState().index];
     if (cur) {
       accumulate(cur.id, ev.position);
       if (!cur.duration && ev.duration > 0 && loadedId === cur.id) analyse(cur);
@@ -1099,6 +1115,7 @@ export function initAudioEngine(): void {
     if (state.seekNonce !== prev.seekNonce) {
       disarmSilenceTail();
       deckPos[mainDeck] = state.position;
+      pendingSeekSync = { deck: mainDeck, target: state.position, at: nowMs() };
       void seekNativeDeck(mainDeck, state.position);
       const edges = silenceEdges(cur?.id);
       if (edges && edges.tail > 0.05 && state.playing) armSilenceTail(edges.tail);

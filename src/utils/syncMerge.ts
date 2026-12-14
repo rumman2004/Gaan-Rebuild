@@ -240,6 +240,7 @@ export function mergeArtistMeta(localPayload: Envelope, remotePayload: Envelope)
 export interface SyncMetaEntry {
   syncedAt: number;
   changedAt: number;
+  remoteUpdatedAt?: number;
 }
 
 export interface SyncMetaSnapshot {
@@ -256,6 +257,7 @@ export function mergeSyncMeta(disk: SyncMetaSnapshot, memory: SyncMetaSnapshot):
     stores[name] = {
       syncedAt: Math.max(a?.syncedAt ?? 0, b?.syncedAt ?? 0),
       changedAt: Math.max(a?.changedAt ?? 0, b?.changedAt ?? 0),
+      remoteUpdatedAt: b?.remoteUpdatedAt ?? a?.remoteUpdatedAt,
     };
   }
   return { stores, lastUserId: memory.lastUserId ?? disk.lastUserId };

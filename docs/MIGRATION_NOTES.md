@@ -70,4 +70,4 @@ We selected **Expo (SDK 58) with Development Builds (`expo-dev-client` + `npx ex
 ## 4. Build Environment Notes
 - Target OS build host here is Windows (`node v22.17.1`, Android SDK 36/37, JDK 24/25).
 - Android APK compilation (`./gradlew assembleDebug`) is directly executable and verified on this Windows machine.
-- Full `xcodebuild` iOS binary compilation requires macOS Xcode; all iOS native Swift module code (`modules/gaan-audio/ios/`), Podspec, and `Info.plist` / `npx expo prebuild --platform ios` outputs are authored, prebuilt/verified where supported, and documented in `README.md`.
+- Full `xcodebuild` iOS binary compilation requires macOS Xcode; all iOS native Swift module code (`modules/gaan-audio/ios/`), Podspec, and `Info.plist` / `npx expo prebuild --platform ios` outputs are authored, prebuilt/verified where supported, and documented in `../README.md`.

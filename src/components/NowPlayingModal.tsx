@@ -294,16 +294,22 @@ export function NowPlayingModal() {
       onStartShouldSetPanResponderCapture: () => false,
       onMoveShouldSetPanResponder: (_, gs) =>
         (!artOnly || modeRef.current === "art") &&
-        gs.dy > 12 &&
-        Math.abs(gs.dy) > Math.abs(gs.dx) * 1.4,
+        ((gs.dy > 12 && Math.abs(gs.dy) > Math.abs(gs.dx) * 1.4) ||
+          (artOnly && Math.abs(gs.dx) > 18 && Math.abs(gs.dx) > Math.abs(gs.dy) * 1.35)),
       onMoveShouldSetPanResponderCapture: (_, gs) =>
         (!artOnly || modeRef.current === "art") &&
-        gs.dy > 16 &&
-        Math.abs(gs.dy) > Math.abs(gs.dx) * 1.6,
+        ((gs.dy > 16 && Math.abs(gs.dy) > Math.abs(gs.dx) * 1.6) ||
+          (artOnly && Math.abs(gs.dx) > 22 && Math.abs(gs.dx) > Math.abs(gs.dy) * 1.5)),
       onPanResponderMove: (_, gs) => {
-        if (gs.dy > 0) dragY.setValue(gs.dy);
+        if (gs.dy > 0 && Math.abs(gs.dy) > Math.abs(gs.dx) * 1.4) dragY.setValue(gs.dy);
       },
       onPanResponderRelease: (_, gs) => {
+        if (artOnly && Math.abs(gs.dx) > 72 && Math.abs(gs.dx) > Math.abs(gs.dy) * 1.35) {
+          void Haptics.selectionAsync();
+          if (gs.dx < 0) next(true);
+          else prev();
+          return;
+        }
         if (gs.dy > 105 || gs.vy > 0.65) {
           dismissRef.current();
         } else {

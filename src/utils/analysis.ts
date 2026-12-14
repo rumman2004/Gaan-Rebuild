@@ -6,15 +6,7 @@
  */
 import { analyzeTrackNative } from "../services/audioBridge";
 import { localTrackUrl } from "../services/localLibrary";
-import { resolveStream } from "../services/musicService";
-import { useSettings, type StreamQuality } from "../store/settings";
-
-const STREAM_MAX_KBPS: Record<StreamQuality, number | undefined> = {
-  low: 64,
-  medium: 128,
-  high: 256,
-  lossless: undefined,
-};
+import { useLibrary } from "../store/library";
 
 const MAX_CACHE = 400;
 
@@ -393,14 +385,14 @@ async function drainJobs(): Promise<void> {
 }
 
 async function runNativeAnalysis(track: SongRef): Promise<TrackAnalysis | null> {
-  const isLocal = Boolean(track.localPath || track.id.startsWith("local:"));
-  const uri = isLocal
-    ? track.localPath ?? localTrackUrl(track.id)
-    : (await resolveStream(track.id, false, STREAM_MAX_KBPS[useSettings.getState().streamingQuality])).url;
-  if (!uri) return null;
-  return analyzeTrackNative(
-    uri,
-    isLocal ? {} : { "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/125.0 Mobile" },
-    track.duration ?? 0
-  );
+  const dl = useLibrary.getState().downloads[track.id];
+  const downloadedPath = dl?.status === "done" ? dl.path : null;
+  const uri =
+    track.localPath ??
+    (track.id.startsWith("local:") ? localTrackUrl(track.id) : null) ??
+    downloadedPath;
+  // Never decode remote HTTP(S) streams via MediaExtractor/AVAsset: YouTube throttles
+  // un-ranged extractor reads to 1x real-time speed, starving ExoPlayer and RN fetch.
+  if (!uri || /^https?:\/\//i.test(uri)) return null;
+  return analyzeTrackNative(uri, {}, track.duration ?? 0);
 }

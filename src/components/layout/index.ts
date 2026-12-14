@@ -1,8 +1,12 @@
 export { AppShell } from "./AppShell";
 export type { AppShellProps } from "./AppShell";
+export { BlurTargetContext, useBlurTarget } from "./BlurTargetContext";
+export type { BlurTargetRef } from "./BlurTargetContext";
 export { FloatingMiniPlayer } from "./FloatingMiniPlayer";
 export { FloatingTabBar } from "./FloatingTabBar";
 export type { FloatingTabName } from "./FloatingTabBar";
+export { GlassSurface, useReduceTransparency } from "./GlassSurface";
+export type { GlassSurfaceProps, GlassTier } from "./GlassSurface";
 export { ScreenHeader } from "./ScreenHeader";
 export type { ScreenHeaderProps } from "./ScreenHeader";
 export { SectionHeader } from "./SectionHeader";

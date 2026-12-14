@@ -255,7 +255,8 @@ export const useLibrary = create<LibraryState>()(
         const playlists = get().playlists.map((p) => {
           if (p.id !== playlistId) return p;
           if (p.tracks.some((t) => t.id === track.id)) return p;
-          return { ...p, tracks: [...p.tracks, track] };
+          // New additions appear at the top, matching the Recently added order.
+          return { ...p, tracks: [track, ...p.tracks] };
         });
         const target = get().playlists.find((p) => p.id === playlistId);
         const dup = target?.tracks.some((t) => t.id === track.id) ?? false;

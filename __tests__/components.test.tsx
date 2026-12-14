@@ -1,10 +1,15 @@
-import React from "react";
+import React, { createRef, type ComponentRef } from "react";
+import { AccessibilityInfo, Platform, View } from "react-native";
+import * as glassEffect from "expo-glass-effect";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { BlurTargetContext } from "../src/components/layout/BlurTargetContext";
+import { FloatingMiniPlayer } from "../src/components/layout/FloatingMiniPlayer";
 import { PlayerBar } from "../src/components/PlayerBar";
 import { OnboardingScreen } from "../src/screens/OnboardingScreen";
 import { SettingsScreen } from "../src/screens/SettingsScreen";
 import { usePlayer } from "../src/store/player";
 import { useSession } from "../src/store/session";
+import { useSettings } from "../src/store/settings";
 import { useUI } from "../src/store/ui";
 
 describe("RNTL Screen & Component Smoke + Interaction Tests", () => {
@@ -77,5 +82,118 @@ describe("RNTL Screen & Component Smoke + Interaction Tests", () => {
     await fireEvent.changeText(search, "loudness");
     expect(screen.getAllByText("Sound").length).toBeGreaterThan(0);
     expect(screen.getByText("Quality, loudness, where it plays and how it's shaped")).toBeTruthy();
+  });
+
+  test("FloatingMiniPlayer uses native GlassView with cover tint when Liquid Glass is available and falls back when disabled", async () => {
+    const origOs = Platform.OS;
+    Object.defineProperty(Platform, "OS", { configurable: true, value: "ios" });
+    const rtSpy = jest.spyOn(AccessibilityInfo, "isReduceTransparencyEnabled").mockResolvedValue(false);
+    const rtSubSpy = jest
+      .spyOn(AccessibilityInfo, "addEventListener")
+      .mockReturnValue({ remove: jest.fn() } as never);
+    const lgSpy = jest.spyOn(glassEffect, "isLiquidGlassAvailable").mockReturnValue(true);
+    const apiSpy = jest.spyOn(glassEffect, "isGlassEffectAPIAvailable").mockReturnValue(true);
+    const prevSettings = {
+      liquidGlass: useSettings.getState().liquidGlass,
+      reduceDynamicBlur: useSettings.getState().reduceDynamicBlur,
+      theme: useSettings.getState().theme,
+    };
+
+    let rendered: Awaited<ReturnType<typeof render>> | null = null;
+    try {
+      await act(async () => {
+        useSettings.setState({ liquidGlass: true, reduceDynamicBlur: false, theme: "dark" });
+        usePlayer.setState({
+          queue: [{ id: "lg-1", title: "Liquid Song", artist: "Artist", thumb: "", duration: 180 }],
+          index: 0,
+          playing: true,
+        });
+      });
+
+      rendered = await render(<FloatingMiniPlayer />);
+      const glass = screen.getByTestId("glass-surface-native");
+      expect(glass.props.glassEffectStyle).toBe("regular");
+      expect(glass.props.isInteractive).toBe(true);
+      expect(glass.props.colorScheme).toBe("dark");
+      expect(glass.props.tintColor).toBe("rgba(255, 255, 255, 0.16)");
+
+      await act(async () => {
+        useSettings.setState({ liquidGlass: false });
+      });
+      expect(screen.queryByTestId("glass-surface-native")).toBeNull();
+      expect(screen.getByTestId("glass-surface-flat")).toBeTruthy();
+
+      await act(async () => {
+        useSettings.setState({ liquidGlass: true, reduceDynamicBlur: true });
+      });
+      expect(screen.queryByTestId("glass-surface-native")).toBeNull();
+      expect(screen.getByTestId("glass-surface-flat")).toBeTruthy();
+    } finally {
+      await rendered?.unmount();
+      Object.defineProperty(Platform, "OS", { configurable: true, value: origOs });
+      useSettings.setState(prevSettings);
+      rtSpy.mockRestore();
+      rtSubSpy.mockRestore();
+      lgSpy.mockRestore();
+      apiSpy.mockRestore();
+    }
+  });
+
+  test("FloatingMiniPlayer uses dimezisBlurView with BlurTarget on Android 12+ and drops to flat on Android < 12 or missing target", async () => {
+    const origOs = Platform.OS;
+    const origVerDesc = Object.getOwnPropertyDescriptor(Platform, "Version");
+    const targetRef = createRef<ComponentRef<typeof View> | null>();
+    const prevSettings = {
+      liquidGlass: useSettings.getState().liquidGlass,
+      reduceDynamicBlur: useSettings.getState().reduceDynamicBlur,
+      theme: useSettings.getState().theme,
+    };
+
+    let rendered: Awaited<ReturnType<typeof render>> | null = null;
+    try {
+      Object.defineProperty(Platform, "OS", { configurable: true, value: "android" });
+      Object.defineProperty(Platform, "Version", { configurable: true, value: 34 });
+
+      await act(async () => {
+        useSettings.setState({ liquidGlass: true, reduceDynamicBlur: false, theme: "dark" });
+        usePlayer.setState({
+          queue: [{ id: "and-1", title: "Android Glass", artist: "Artist", thumb: "", duration: 200 }],
+          index: 0,
+          playing: true,
+        });
+      });
+
+      rendered = await render(
+        <BlurTargetContext.Provider value={targetRef}>
+          <FloatingMiniPlayer />
+        </BlurTargetContext.Provider>
+      );
+      expect(screen.getByTestId("glass-surface-blur")).toBeTruthy();
+      const blur = screen.getByTestId("glass-surface-blur-view");
+      expect(blur.props.blurMethod).toBe("dimezisBlurView");
+      expect(blur.props.blurTarget).toBe(targetRef);
+      expect(blur.props.intensity).toBe(72);
+
+      // Without BlurTargetContext on Android, drops to flat tier cleanly
+      await rendered.rerender(<FloatingMiniPlayer />);
+      expect(screen.queryByTestId("glass-surface-blur")).toBeNull();
+      expect(screen.getByTestId("glass-surface-flat")).toBeTruthy();
+
+      // Android 11 (API 30) falls back to flat even with BlurTargetContext
+      Object.defineProperty(Platform, "Version", { configurable: true, value: 30 });
+      await rendered.rerender(
+        <BlurTargetContext.Provider value={targetRef}>
+          <FloatingMiniPlayer />
+        </BlurTargetContext.Provider>
+      );
+      expect(screen.queryByTestId("glass-surface-blur")).toBeNull();
+      expect(screen.getByTestId("glass-surface-flat")).toBeTruthy();
+    } finally {
+      await rendered?.unmount();
+      Object.defineProperty(Platform, "OS", { configurable: true, value: origOs });
+      if (origVerDesc) Object.defineProperty(Platform, "Version", origVerDesc);
+      else Reflect.deleteProperty(Platform, "Version");
+      useSettings.setState(prevSettings);
+    }
   });
 });

@@ -201,7 +201,17 @@ jest.mock("expo-image", () => {
 
 jest.mock("expo-blur", () => {
   const { View } = require("react-native");
-  return { BlurView: View };
+  return { BlurView: View, BlurTargetView: View };
+});
+
+jest.mock("expo-glass-effect", () => {
+  const { View } = require("react-native");
+  return {
+    GlassView: View,
+    GlassContainer: View,
+    isLiquidGlassAvailable: jest.fn(() => false),
+    isGlassEffectAPIAvailable: jest.fn(() => false),
+  };
 });
 
 jest.mock("expo-video", () => {

@@ -517,4 +517,258 @@ describe("independent per-device playback (no playback sync)", () => {
       logSpy.mockRestore();
     }
   });
+
+  it("fast-path resolves plain clients on cold start without blocking on PO token or player JS and probes open range", async () => {
+    resetMusicSessionForTests();
+    const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    let releasePo!: (v: string) => void;
+    let releasePlayer!: (v: never) => void;
+    const poSpy = jest.spyOn(poTokenSvc, "getPoToken").mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          releasePo = resolve;
+        })
+    );
+    const cachedPoSpy = jest.spyOn(poTokenSvc, "getCachedPoToken").mockReturnValue(undefined);
+
+    const tried: string[] = [];
+    const browseClient = {
+      session: { context: { client: { visitorData: "vd-browse-fast", gl: "IN", hl: "en" } } },
+      getBasicInfo: jest.fn(async (_id: string, opts?: { client?: string }) => {
+        const client = opts?.client ?? "";
+        tried.push(client);
+        if (client === "IOS") {
+          return {
+            playability_status: { status: "OK" },
+            streaming_data: {
+              adaptive_formats: [
+                {
+                  itag: 140,
+                  has_audio: true,
+                  has_video: false,
+                  mime_type: 'audio/mp4; codecs="mp4a.40.2"',
+                  bitrate: 128000,
+                  approx_duration_ms: "180000",
+                  url: "https://cdn.example.com/ios-fast.m4a",
+                },
+              ],
+            },
+          };
+        }
+        throw new Error(`stream rejected for client ${client}`);
+      }),
+    };
+
+    const createSpy = jest.spyOn(Innertube, "create").mockImplementation((async (opts?: { retrieve_player?: boolean }) => {
+      if (opts?.retrieve_player === false) {
+        return browseClient as never;
+      }
+      return new Promise<never>((resolve) => {
+        releasePlayer = resolve;
+      });
+    }) as never);
+
+    const probeHeaders: Record<string, string>[] = [];
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      writable: true,
+      value: jest.fn(async (_url: string, init?: { headers?: Record<string, string> }) => {
+        probeHeaders.push(init?.headers ?? {});
+        return {
+          ok: true,
+          status: 206,
+          body: {
+            getReader: () => ({
+              read: async () => ({ done: false, value: new Uint8Array([1, 2, 3, 4]) }),
+              cancel: async () => {},
+            }),
+          },
+          arrayBuffer: async () => new ArrayBuffer(32),
+        };
+      }),
+    });
+
+    try {
+      const stream = await resolveStream("vid-fast-cold", false);
+      expect(stream.url).toBe("https://cdn.example.com/ios-fast.m4a");
+      expect(tried).toEqual(["VISIONOS", "IOS"]);
+      expect(probeHeaders.length).toBeGreaterThanOrEqual(1);
+      expect(probeHeaders[0].Range).toBe("bytes=0-");
+      expect(probeHeaders[0]["User-Agent"]).toContain("com.google.ios.youtube/");
+      expect(stream.headers?.["User-Agent"]).toContain("com.google.ios.youtube/");
+    } finally {
+      releasePo?.("");
+      releasePlayer?.(browseClient as never);
+      resetMusicSessionForTests();
+      if (fetchDescriptor) Object.defineProperty(globalThis, "fetch", fetchDescriptor);
+      else Reflect.deleteProperty(globalThis, "fetch");
+      createSpy.mockRestore();
+      poSpy.mockRestore();
+      cachedPoSpy.mockRestore();
+      warnSpy.mockRestore();
+      logSpy.mockRestore();
+    }
+  });
+
+  it("forwards resolved stream headers to loadNativeDeck when starting playback", async () => {
+    const expectedHeaders = {
+      "User-Agent":
+        "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+      Origin: "https://www.youtube.com",
+      Referer: "https://www.youtube.com/",
+    };
+    const resolveSpy = jest.spyOn(musicSvc, "resolveStream").mockResolvedValue({
+      url: "https://cdn.example.com/vr-stream.m4a",
+      mime: "audio/mp4",
+      lufs: null,
+      headers: expectedHeaders,
+    });
+    const loadSpy = jest.spyOn(audioBridge, "loadNativeDeck").mockResolvedValue(undefined);
+    const playSpy = jest.spyOn(audioBridge, "playNativeDeck").mockResolvedValue(undefined);
+    const volSpy = jest.spyOn(audioBridge, "setNativeDeckVolume").mockResolvedValue(undefined);
+    const nowPlayingSpy = jest.spyOn(audioBridge, "updateNativeNowPlaying").mockResolvedValue(undefined);
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      engineBoot();
+      usePlayer.getState().playTrack({
+        id: "vid-hdr-1",
+        title: "Header Track",
+        artist: "Test Artist",
+        duration: 210,
+        thumb: "",
+      });
+
+      for (let i = 0; i < 20 && loadSpy.mock.calls.length === 0; i++) {
+        await Promise.resolve();
+      }
+
+      expect(resolveSpy).toHaveBeenCalledWith("vid-hdr-1", false, expect.any(Number));
+      expect(loadSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/^(A|B)$/),
+        "https://cdn.example.com/vr-stream.m4a",
+        expectedHeaders,
+        0
+      );
+    } finally {
+      usePlayer.setState({ queue: [], index: 0, playing: false, buffering: false, error: null });
+      resolveSpy.mockRestore();
+      loadSpy.mockRestore();
+      playSpy.mockRestore();
+      volSpy.mockRestore();
+      nowPlayingSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("eval shim handles scripts declaring const exportedVars without SyntaxError", async () => {
+    installYoutubeJsEval();
+    const evalFn = YtPlatform.shim.eval;
+    expect(typeof evalFn).toBe("function");
+    const result = await evalFn(
+      {
+        output: "const exportedVars = { sig: 'ok', n: 'ok2' }; return { sig: exportedVars.sig, n: exportedVars.n };",
+        exported: [],
+      },
+      {}
+    );
+    expect(result).toEqual({ sig: "ok", n: "ok2" });
+  });
+
+  it("keeps non-refresh tracks on VISIONOS after retryStream and falls back to HLS only when not mp4Only", async () => {
+    resetMusicSessionForTests();
+    const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    const poSpy = jest.spyOn(poTokenSvc, "getPoToken").mockResolvedValue("po-hls");
+    const cachedPoSpy = jest.spyOn(poTokenSvc, "getCachedPoToken").mockReturnValue(undefined);
+
+    const calls: { id: string; client: string }[] = [];
+    const mockClient = {
+      session: { context: { client: { visitorData: "vd-hls", gl: "US", hl: "en" } } },
+      getBasicInfo: jest.fn(async (id: string, opts?: { client?: string }) => {
+        const client = opts?.client ?? "";
+        calls.push({ id, client });
+        if (id === "vid-hls-1" && client === "VISIONOS") {
+          return {
+            playability_status: { status: "OK" },
+            streaming_data: {
+              hls_manifest_url: "https://cdn.example.com/hls/master.m3u8",
+              adaptive_formats: [
+                {
+                  itag: 140,
+                  has_audio: true,
+                  has_video: false,
+                  mime_type: 'audio/mp4; codecs="mp4a.40.2"',
+                  bitrate: 128000,
+                  url: "https://cdn.example.com/rejected.m4a",
+                },
+              ],
+            },
+          };
+        }
+        return {
+          playability_status: { status: "OK" },
+          streaming_data: {
+            adaptive_formats: [
+              {
+                itag: 140,
+                has_audio: true,
+                has_video: false,
+                mime_type: 'audio/mp4; codecs="mp4a.40.2"',
+                bitrate: 128000,
+                url: `https://cdn.example.com/${client}.m4a`,
+              },
+            ],
+          },
+        };
+      }),
+    };
+    const createSpy = jest.spyOn(Innertube, "create").mockResolvedValue(mockClient as never);
+
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      writable: true,
+      value: jest.fn(async (url: string) => {
+        if (url.includes("rejected.m4a")) return { ok: false, status: 403 };
+        return {
+          ok: true,
+          status: 206,
+          body: {
+            getReader: () => ({
+              read: async () => ({ done: false, value: new Uint8Array([1, 2, 3]) }),
+              cancel: async () => {},
+            }),
+          },
+          arrayBuffer: async () => new ArrayBuffer(16),
+        };
+      }),
+    });
+
+    try {
+      const hlsStream = await resolveStream("vid-hls-1", false, 256, false);
+      expect(hlsStream.url).toBe("https://cdn.example.com/hls/master.m3u8");
+      expect(hlsStream.mime).toBe("application/x-mpegURL");
+
+      // Explicit retry rotates refresh=true away from VISIONOS, while next normal track stays on VISIONOS
+      musicSvc.retryStream("vid-retry-1");
+      const retried = await resolveStream("vid-retry-1", true);
+      expect(retried.url).toBe("https://cdn.example.com/IOS.m4a");
+
+      const nextNormal = await resolveStream("vid-normal-2", false);
+      expect(nextNormal.url).toBe("https://cdn.example.com/VISIONOS.m4a");
+      expect(calls.some((c) => c.id === "vid-normal-2" && c.client === "VISIONOS")).toBe(true);
+    } finally {
+      resetMusicSessionForTests();
+      if (fetchDescriptor) Object.defineProperty(globalThis, "fetch", fetchDescriptor);
+      else Reflect.deleteProperty(globalThis, "fetch");
+      createSpy.mockRestore();
+      poSpy.mockRestore();
+      cachedPoSpy.mockRestore();
+      warnSpy.mockRestore();
+      logSpy.mockRestore();
+    }
+  });
 });

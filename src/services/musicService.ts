@@ -16,7 +16,7 @@ import { localTrackById } from "./localLibrary";
 import { pickAudio, streamTtlMs } from "../utils/audioFormat";
 import { embeddedLrc, fetchLyrics } from "./lyrics";
 import { largestThumbUrl, upgradeThumb } from "../utils/artwork";
-import { getPoToken, invalidatePoToken } from "./poToken";
+import { getCachedPoToken, getPoToken, invalidatePoToken } from "./poToken";
 import { resolveMarket, type ResolvedMarket } from "../utils/market";
 import { base64DecodeBytes, base64EncodeBytes, concatBytes, utf8Encode } from "../utils/crypto";
 import { SEARCH_FILTER_PARAMS, callBrowse, callBrowseContinuation, callSearch, callSearchContinuation, callSearchSuggestions, parseArtistPage, parseChartsShelves, pageCredit, parseMoodCovers, parseMoodPage, parseMoods, parsePodcastEpisodes, parsePodcastPage, parsePodcastShelves, parsePlaylistContinuation, parsePlaylistShelf, parseQueueCredits, parseRadioPage, parseRemotePlaylistPage, parseReleasePage, parseSearchPage, parseSearchSuggestions } from "./ytm";
@@ -61,6 +61,11 @@ export function installYoutubeJsEval(): void {
   const prevEval = shim.eval;
   shim.eval = async (data: { output?: string }, env: Record<string, unknown>) => {
     if (typeof data?.output === "string" && data.output.trim()) {
+      // youtubei.js v18 JsExtractor declares `const exportedVars = ...` inside `data.output`,
+      // whereas unit snippets bind to a pre-provided `exportedVars` argument.
+      if (/\b(?:const|let|var)\s+exportedVars\b/.test(data.output)) {
+        return new Function(data.output)();
+      }
       const exportedVars: Record<string, unknown> = {};
       const fn = new Function("exportedVars", data.output);
       return fn(exportedVars);
@@ -73,6 +78,19 @@ installYoutubeJsEval();
 // VISIONOS serves plain, fully-streamable URLs without SABR gating;
 // the others are fallbacks of varying usefulness.
 const STREAM_CLIENTS = ["VISIONOS", "IOS", "ANDROID_VR", "WEB", "YTMUSIC", "ANDROID", "TV"] as const;
+const PLAIN_FAST_CLIENTS = ["VISIONOS", "IOS", "ANDROID_VR"] as const;
+const CLIENT_STREAM_UA: Partial<Record<string, string>> = {
+  VISIONOS:
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+  IOS: "com.google.ios.youtube/20.11.6 (iPhone10,4; U; CPU iOS 16_7_7 like Mac OS X)",
+  ANDROID_VR:
+    "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+  ANDROID:
+    "com.google.android.youtube/21.03.36(Linux; U; Android 16; en_US; SM-S908E Build/TP1A.220624.014) gzip",
+};
+function streamHeadersForClient(client?: string): Record<string, string> {
+  return { "User-Agent": (client && CLIENT_STREAM_UA[client]) || UA };
+}
 const PIPED_INSTANCES = [
   "https://pipedapi.kavin.rocks",
   "https://pipedapi.adminforge.de",
@@ -80,8 +98,11 @@ const PIPED_INSTANCES = [
 ];
 
 let preferredClientIdx = 0;
+let retryClientIdx = 0;
 let ytPromise: Promise<any> | null = null;
+let ytSessionReady: any = null;
 let browseYtPromise: Promise<any> | null = null;
+let sessionGeneration = 0;
 
 /* ------------------------------------------------------------------ */
 /* Market — the device's YTM region (InnerTube `gl`).                  */
@@ -126,9 +147,10 @@ function displayLanguage(): string {
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 const INNERTUBE_BOOTSTRAP_TIMEOUT_MS = 12_000;
-const INNERTUBE_PLAYER_TIMEOUT_MS = 15_000;
+const INNERTUBE_PLAYER_TIMEOUT_MS = 28_000;
 const INNERTUBE_FETCH_TIMEOUT_MS = 10_000;
-const PO_TOKEN_TIMEOUT_MS = 15_000;
+const INNERTUBE_SCRIPT_TIMEOUT_MS = 25_000;
+const PO_TOKEN_TIMEOUT_MS = 22_000;
 const BASIC_INFO_TIMEOUT_MS = 6_000;
 const PICK_AUDIO_TIMEOUT_MS = 5_000;
 const PROBE_TIMEOUT_MS = 5_000;
@@ -167,8 +189,12 @@ async function innertubeFetch(input: RequestInfo | URL, init?: RequestInit): Pro
   const body =
     init?.body ??
     (typeof input !== "string" && !(input instanceof URL) ? (input as any)._bodyInit : undefined);
+  const fetchTimeoutMs =
+    url.includes("/s/player/") || /\.js(?:$|[?#])/i.test(url)
+      ? INNERTUBE_SCRIPT_TIMEOUT_MS
+      : INNERTUBE_FETCH_TIMEOUT_MS;
   const ctrl = init?.signal ? null : new AbortController();
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), INNERTUBE_FETCH_TIMEOUT_MS) : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), fetchTimeoutMs) : null;
   try {
     return await fetch(url, {
       method: method ?? "GET",
@@ -237,7 +263,7 @@ export function getBrowseYT(): Promise<any> {
   return browseYtPromise;
 }
 
-async function createSession(): Promise<any> {
+async function createSession(generation: number): Promise<any> {
   // The market rides into the session's client context (`gl`), which is what
   // makes the home feed, charts and search results regional. Reuse the fast
   // browse session's visitorData so we don't repeat the initial bootstrap fetch.
@@ -246,48 +272,79 @@ async function createSession(): Promise<any> {
   const visitorData: string | undefined =
     (bootstrap as any)?.__visitorData ?? bootstrap?.session?.context?.client?.visitorData;
 
-  // Phase 2: mint a PO token bound to that visitor data (bounded so BotGuard never stalls playback).
-  let poToken: string | undefined;
-  if (visitorData) {
-    try {
-      poToken = await withTimeout(getPoToken(visitorData), PO_TOKEN_TIMEOUT_MS, "PO token minting");
-      console.log("[GAAN] PO token ready");
-    } catch (err) {
-      console.warn(
-        "[GAAN] PO token minting failed, continuing without:",
-        err instanceof Error ? err.message : err
-      );
-    }
-  }
+  // Run PO token minting and web player JS extraction in parallel so startup
+  // takes max(poToken, playerInit) instead of summing both waits sequentially.
+  const poTask: Promise<string | undefined> = visitorData
+    ? withTimeout(getPoToken(visitorData), PO_TOKEN_TIMEOUT_MS, "PO token minting")
+        .then((tok) => {
+          console.log("[GAAN] PO token ready");
+          return tok;
+        })
+        .catch((err) => {
+          console.warn(
+            "[GAAN] PO token minting failed, continuing without:",
+            err instanceof Error ? err.message : err
+          );
+          return undefined;
+        })
+    : Promise.resolve(undefined);
 
-  // Phase 3: the real session, with visitor data + PO token attached.
-  // If retrieving/parsing the web player JS fails or times out, fall back to a
-  // lightweight session so plain-URL clients (VISIONOS, IOS, ANDROID_VR) still play.
+  const playerInit = Innertube.create({
+    retrieve_player: true,
+    enable_session_cache: false,
+    visitor_data: visitorData,
+    location: market.country,
+    lang: displayLanguage(),
+    fetch: innertubeFetch as any,
+  });
+
+  const [poToken, playerOutcome] = await Promise.all([
+    poTask,
+    withTimeout(playerInit, INNERTUBE_PLAYER_TIMEOUT_MS, "Innertube player init").then(
+      (ok) => ({ ok: true as const, yt: ok }),
+      (err) => ({ ok: false as const, err })
+    ),
+  ]);
+
   let yt: any;
-  try {
-    yt = await withTimeout(
-      Innertube.create({
-        retrieve_player: true,
-        enable_session_cache: false,
-        visitor_data: visitorData,
-        po_token: poToken,
-        location: market.country,
-        lang: displayLanguage(),
-        fetch: innertubeFetch as any,
-      }),
-      INNERTUBE_PLAYER_TIMEOUT_MS,
-      "Innertube player init"
-    );
-  } catch (err) {
+  if (playerOutcome.ok) {
+    yt = playerOutcome.yt;
+  } else {
+    const err = playerOutcome.err;
     console.warn(
       "[GAAN] player init failed, continuing without signature decipherer:",
       err instanceof Error ? err.message : err
     );
     yt = bootstrap;
+
+    // A timeout only stops waiting; it cannot cancel the player-script fetch
+    // or extraction. Keep using the fast session now, then upgrade future
+    // stream resolutions if the decipherer eventually finishes.
+    if (err instanceof Error && err.message.includes("timed out")) {
+      void playerInit
+        .then((lateYt: any) => {
+          if (sessionGeneration !== generation) return;
+          if (lateYt?.session && poToken) lateYt.session.po_token = poToken;
+          lateYt.__visitorData = visitorData;
+          lateYt.__poToken = poToken;
+          lateYt.__market = market.country;
+          ytSessionReady = lateYt;
+          ytPromise = Promise.resolve(lateYt);
+          console.log("[GAAN] player decipherer became ready after the startup timeout");
+        })
+        .catch((lateErr: unknown) => {
+          console.warn(
+            "[GAAN] delayed player init failed:",
+            lateErr instanceof Error ? lateErr.message : lateErr
+          );
+        });
+    }
   }
+  if (yt?.session && poToken) yt.session.po_token = poToken;
   (yt as any).__visitorData = visitorData;
   (yt as any).__poToken = poToken;
   (yt as any).__market = market.country;
+  if (sessionGeneration === generation) ytSessionReady = yt;
   console.log(
     `[GAAN] innertube session: gl=${yt.session?.context?.client?.gl ?? "?"} hl=${yt.session?.context?.client?.hl ?? "?"}`
   );
@@ -296,8 +353,10 @@ async function createSession(): Promise<any> {
 
 export function getYT(): Promise<any> {
   if (!ytPromise) {
-    ytPromise = createSession().catch((err) => {
+    const generation = sessionGeneration;
+    ytPromise = createSession(generation).catch((err) => {
       ytPromise = null;
+      ytSessionReady = null;
       throw err;
     });
   }
@@ -306,22 +365,32 @@ export function getYT(): Promise<any> {
 
 /** Kick off fast browse + background player session initialization without blocking UI mount. */
 export function warmMusicSession(): void {
-  void getBrowseYT()
-    .then(() => getYT())
-    .catch(() => undefined);
+  // Warm only the lightweight browse session (`retrieve_player: false`). Eagerly calling
+  // `getYT()` on startup triggers a 3 MB `base.js` AST parse in Hermes plus BotGuard minting,
+  // which stalls JS timers and breaks concurrent `getBasicInfo` calls even though plain
+  // clients like VISIONOS need neither. Full `getYT()` is created lazily only when needed.
+  void getBrowseYT().catch(() => undefined);
 }
 
 async function resetSession(): Promise<any> {
   invalidatePoToken();
+  sessionGeneration += 1;
   browseYtPromise = null;
   ytPromise = null;
+  ytSessionReady = null;
   return getYT();
 }
 
 export function resetMusicSessionForTests(): void {
   invalidatePoToken();
+  sessionGeneration += 1;
   browseYtPromise = null;
   ytPromise = null;
+  ytSessionReady = null;
+  preferredClientIdx = 0;
+  retryClientIdx = 0;
+  resolveCache.clear();
+  resolving.clear();
 }
 
 /* ------------------------------------------------------------------ */
@@ -1246,22 +1315,66 @@ async function fetchTimeout(url: string, init: RequestInit, timeoutMs: number): 
   }
 }
 
-async function probeUrl(url: string): Promise<boolean> {
+async function probeUrl(url: string, streamHeaders: Record<string, string> = { "User-Agent": UA }): Promise<boolean> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
   try {
-    const res = await fetchTimeout(
-      url,
-      { headers: { "User-Agent": UA, Range: "bytes=0-65535" } },
-      PROBE_TIMEOUT_MS
-    );
-    if (res.status !== 206 && res.status !== 200) return false;
-    try {
-      const buf = await res.arrayBuffer();
-      return buf.byteLength > 0;
-    } catch {
+    // Request an open range and inspect only the first chunk, matching Desktop's
+    // probe: SABR-gated / client-mismatched URLs often answer tiny bounded ranges
+    // with 206 but return 403 on open streaming requests (ExoPlayer Source error).
+    const res = await fetch(url, {
+      headers: { ...streamHeaders, Range: "bytes=0-" },
+      signal: ctrl.signal,
+    });
+    if (res.status !== 206 && res.status !== 200) {
+      console.warn(`[GAAN] probe HTTP ${res.status} (body=${Boolean(res.body)})`);
       return false;
     }
-  } catch {
+    if (res.body && typeof res.body.getReader === "function") {
+      try {
+        const reader = res.body.getReader();
+        let gotBytes = false;
+        let ended = false;
+        for (let reads = 0; reads < 8; reads++) {
+          const { done, value } = await reader.read();
+          if (value && value.length > 0) {
+            gotBytes = true;
+            ended = Boolean(done);
+            break;
+          }
+          if (done) {
+            ended = true;
+            break;
+          }
+        }
+        if (!ended) await reader.cancel().catch(() => undefined);
+        if (!gotBytes) {
+          console.warn(`[GAAN] probe empty reader chunk (status=${res.status} done=${String(ended)})`);
+          return false;
+        }
+        return true;
+      } catch (err) {
+        console.warn("[GAAN] probe reader error:", err instanceof Error ? err.message : err);
+        return false;
+      }
+    }
+    try {
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength === 0) {
+        console.warn(`[GAAN] probe empty arrayBuffer (status=${res.status})`);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      console.warn("[GAAN] probe arrayBuffer error:", err instanceof Error ? err.message : err);
+      return false;
+    }
+  } catch (err) {
+    console.warn("[GAAN] probe fetch error:", err instanceof Error ? err.message : err);
     return false;
+  } finally {
+    clearTimeout(timer);
+    ctrl.abort();
   }
 }
 
@@ -1294,6 +1407,8 @@ export interface ResolvedStream {
   mime: string;
   /** Integrated loudness in LUFS when YouTube reports it (null = unknown). */
   lufs: number | null;
+  /** Request headers required by the resolved CDN rendition (e.g. matching User-Agent). */
+  headers?: Record<string, string>;
   /** the picked file (see PickedAudio) */
   itag?: number;
   clen?: number;
@@ -1316,6 +1431,84 @@ export function localGainDb(id: string): number | null {
   return localTrackById(id)?.gainDb ?? null;
 }
 
+async function getBasicInfoWithTransientRetry(
+  yt: any,
+  videoId: string,
+  client: string,
+  poToken: string | undefined
+): Promise<any> {
+  const call = () =>
+    withTimeout<any>(
+      yt.getBasicInfo(videoId, { client, po_token: poToken }),
+      BASIC_INFO_TIMEOUT_MS,
+      `getBasicInfo(${client})`
+    );
+  try {
+    return await call();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/\bstatus code 5\d\d\b/i.test(msg)) {
+      await sleep(250);
+      return await call();
+    }
+    throw err;
+  }
+}
+
+async function tryResolveClient(
+  yt: any,
+  videoId: string,
+  client: string,
+  poToken: string | undefined,
+  maxKbps?: number,
+  mp4Only = false,
+  pin?: ResolvedStream
+): Promise<ResolvedStream> {
+  const info = await getBasicInfoWithTransientRetry(yt, videoId, client, poToken);
+  const sd: any = info?.streaming_data;
+  const audioOnly: any[] = (sd?.adaptive_formats ?? []).filter((f: any) => f?.has_audio && !f?.has_video);
+  console.log(
+    `[GAAN] stream ${client}: playability=${String((info as any)?.playability_status?.status ?? "?")} audio=${audioOnly.length} plainUrl=${audioOnly.filter((f: any) => typeof f.url === "string").length} sig=${audioOnly.filter((f: any) => typeof f.signature_cipher === "string" || typeof f.cipher === "string").length} hls=${sd?.hls_manifest_url ? "y" : "n"}`
+  );
+  const headers = streamHeadersForClient(client);
+  const picked = await withTimeout(
+    pickAudio(info, yt, maxKbps, mp4Only, pin),
+    PICK_AUDIO_TIMEOUT_MS,
+    `pickAudio(${client})`
+  );
+  if (picked) {
+    // Validate with open-range streaming + the same User-Agent ExoPlayer will send.
+    if (await probeUrl(picked.url, headers)) {
+      return {
+        url: picked.url,
+        mime: picked.mime,
+        lufs: picked.lufs,
+        headers,
+        itag: picked.itag,
+        clen: picked.clen,
+      };
+    }
+    if (!mp4Only && typeof sd?.hls_manifest_url === "string" && (await probeUrl(sd.hls_manifest_url, headers))) {
+      return {
+        url: sd.hls_manifest_url,
+        mime: "application/x-mpegURL",
+        lufs: picked.lufs,
+        headers,
+      };
+    }
+    throw new Error(`stream rejected for client ${client}`);
+  }
+  if (!mp4Only && typeof sd?.hls_manifest_url === "string" && (await probeUrl(sd.hls_manifest_url, headers))) {
+    return {
+      url: sd.hls_manifest_url,
+      mime: "application/x-mpegURL",
+      lufs: null,
+      headers,
+    };
+  }
+  throw new Error(`no audio format for client ${client}`);
+}
+
 export function resolveStream(
   videoId: string,
   refresh = false,
@@ -1332,7 +1525,46 @@ export function resolveStream(
   const pin = resolveCache.get(key)?.value;
   const run = (async (): Promise<ResolvedStream> => {
     let lastErr: unknown = null;
+
+    // Cold-start fast path: while PO token / base.js are still initializing in the
+    // background, try plain-URL clients sequentially on the fast browse session so the
+    // first song begins in ~1-2s without stalling or flooding fallback CDNs in parallel.
+    if (!refresh && !ytSessionReady) {
+      try {
+        const fastYt = await getBrowseYT();
+        const cachedPo = getCachedPoToken();
+        const preferred = STREAM_CLIENTS[preferredClientIdx];
+        const startOffset = PLAIN_FAST_CLIENTS.includes(preferred as (typeof PLAIN_FAST_CLIENTS)[number])
+          ? PLAIN_FAST_CLIENTS.indexOf(preferred as (typeof PLAIN_FAST_CLIENTS)[number])
+          : 0;
+        for (let i = 0; i < PLAIN_FAST_CLIENTS.length; i++) {
+          const client = PLAIN_FAST_CLIENTS[(startOffset + i) % PLAIN_FAST_CLIENTS.length];
+          try {
+            const value = await tryResolveClient(fastYt, videoId, client, cachedPo, maxKbps, mp4Only, pin);
+            const streamIdx = STREAM_CLIENTS.indexOf(client);
+            if (streamIdx >= 0) {
+              preferredClientIdx = streamIdx;
+              retryClientIdx = streamIdx;
+            }
+            const ts = Date.now();
+            resolveCache.set(key, { value, ts, expiresAt: ts + streamTtlMs(value.url, ts) });
+            evictOldest(resolveCache, RESOLVE_CACHE_MAX);
+            return value;
+          } catch (err) {
+            lastErr = err;
+            console.warn(
+              `[GAAN] fast stream ${client} failed:`,
+              err instanceof Error ? err.message : err
+            );
+          }
+        }
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
     let clientDeadline = 0;
+    const baseClientIdx = refresh ? retryClientIdx : preferredClientIdx;
 
     // Two rounds: the second one runs on a freshly built session (new PO token).
     for (let round = 0; round < 2; round++) {
@@ -1343,39 +1575,12 @@ export function resolveStream(
       for (let i = 0; i < STREAM_CLIENTS.length; i++) {
         // Always allow round 0 to try every fallback client at least once.
         if (round > 0 && i > 0 && Date.now() >= clientDeadline) break;
-        const idx = (preferredClientIdx + i) % STREAM_CLIENTS.length;
+        const idx = (baseClientIdx + i) % STREAM_CLIENTS.length;
         const client = STREAM_CLIENTS[idx];
         try {
-          const info = await withTimeout<any>(
-            yt.getBasicInfo(videoId, { client, po_token: poToken }),
-            BASIC_INFO_TIMEOUT_MS,
-            `getBasicInfo(${client})`
-          );
-          const sd: any = info?.streaming_data;
-          const audioOnly: any[] = (sd?.adaptive_formats ?? []).filter(
-            (f: any) => f?.has_audio && !f?.has_video
-          );
-          console.log(
-            `[GAAN] stream ${client}: playability=${String((info as any)?.playability_status?.status ?? "?")} audio=${audioOnly.length} plainUrl=${audioOnly.filter((f: any) => typeof f.url === "string").length} sig=${audioOnly.filter((f: any) => typeof f.signature_cipher === "string" || typeof f.cipher === "string").length} hls=${sd?.hls_manifest_url ? "y" : "n"}`
-          );
-          const picked = await withTimeout(
-            pickAudio(info, yt, maxKbps, mp4Only, pin),
-            PICK_AUDIO_TIMEOUT_MS,
-            `pickAudio(${client})`
-          );
-          if (!picked) throw new Error(`no audio format for client ${client}`);
-          // Validate from the same network path the player will use; a bad URL
-          // (e.g. SABR-gated) moves us to the next client instead of failing
-          // at the media element.
-          if (!(await probeUrl(picked.url))) throw new Error(`stream rejected for client ${client}`);
-          preferredClientIdx = idx;
-          const value: ResolvedStream = {
-            url: picked.url,
-            mime: picked.mime,
-            lufs: picked.lufs,
-            itag: picked.itag,
-            clen: picked.clen,
-          };
+          const value = await tryResolveClient(yt, videoId, client, poToken, maxKbps, mp4Only, pin);
+          if (!refresh) preferredClientIdx = idx;
+          retryClientIdx = idx;
           const ts = Date.now();
           resolveCache.set(key, { value, ts, expiresAt: ts + streamTtlMs(value.url, ts) });
           evictOldest(resolveCache, RESOLVE_CACHE_MAX);
@@ -1430,5 +1635,5 @@ export function resolveStream(
  */
 export function retryStream(videoId: string): void {
   for (const key of [...resolveCache.keys()]) if (key.startsWith(`${videoId}|`)) resolveCache.delete(key);
-  preferredClientIdx = (preferredClientIdx + 1) % STREAM_CLIENTS.length;
+  retryClientIdx = (retryClientIdx + 1) % STREAM_CLIENTS.length;
 }

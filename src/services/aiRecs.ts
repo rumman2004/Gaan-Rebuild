@@ -1,12 +1,13 @@
 /**
  * AI recommendation entry points and local non-AI fallbacks.
- * Provider requests stay disabled until the authenticated shared-pool Edge
- * Functions are implemented; no provider credentials are read by this client.
+ * Provider requests use the authenticated shared AI Edge Function. Provider
+ * credentials never enter the mobile client.
  */
 import { useSettings } from "../store/settings";
 import { usePlayer } from "../store/player";
 import { useUI } from "../store/ui";
 import * as musicService from "./musicService";
+import { authenticatedUserId, getSupabaseClient } from "./auth";
 import type { Track } from "../types";
 
 export interface AISongSuggestion {
@@ -96,16 +97,31 @@ function normalizeSuggestions(parsed: unknown): AISongSuggestion[] {
 }
 
 export function hasConfiguredAiProvider(): boolean {
-  return false;
+  return Boolean(authenticatedUserId() && getSupabaseClient());
 }
 
 export async function queryAiJson<T>(
-  _systemPrompt: string,
-  _userPrompt: string,
+  systemPrompt: string,
+  userPrompt: string,
   opts?: { requireSmartShuffleEnabled?: boolean }
 ): Promise<{ data: T; provider: SupportedAiProvider; model: string } | null> {
   if (opts?.requireSmartShuffleEnabled && !useSettings.getState().aiSmartShuffle) return null;
-  return null;
+  const client = getSupabaseClient();
+  if (!client || !authenticatedUserId()) return null;
+  try {
+    const { data, error } = await client.functions.invoke("ai-home-recs", {
+      body: { systemPrompt, userPrompt },
+    });
+    if (error || !data || typeof data !== "object" || !("data" in data)) return null;
+    const result = data as { data: T; provider?: unknown; model?: unknown };
+    if (result.data == null) return null;
+    const provider = typeof result.provider === "string" && result.provider in PROVIDER_DISPLAY_LABEL
+      ? result.provider as SupportedAiProvider
+      : "openai";
+    return { data: result.data, provider, model: typeof result.model === "string" ? result.model : "" };
+  } catch {
+    return null;
+  }
 }
 
 async function queryAiCascade(prompt: string): Promise<AISongSuggestion[]> {

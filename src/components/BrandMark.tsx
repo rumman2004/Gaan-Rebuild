@@ -20,10 +20,11 @@ export function BrandIcon({ size = 28 }: { size?: number }) {
 
 export function BrandWordmark({ height = 20, color }: { height?: number; color?: string }) {
   const theme = useTheme();
+  const wordmarkColor = color ?? (theme.id === "light" ? "#000000" : "#FFFFFF");
   return (
     <Image
       source={textPng}
-      style={{ width: height * 3, height, tintColor: color ?? theme.inkHi }}
+      style={{ width: height * 3, height, tintColor: wordmarkColor }}
       resizeMode="contain"
     />
   );

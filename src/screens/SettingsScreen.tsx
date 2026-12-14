@@ -96,7 +96,7 @@ import { useSession, shownName } from "../store/session";
 import { useLibrary } from "../store/library";
 import { useSpotify, connectSpotifyFlow } from "../store/spotify";
 import { useUI } from "../store/ui";
-import { useUpdates, DOWNLOAD_PAGE } from "../services/updates";
+import { CURRENT_APP_VERSION, DOWNLOAD_PAGE, useUpdater } from "../services/updater";
 import { backupExport, backupImport } from "../services/backup";
 import { resetAllAppData } from "../services/storage";
 import {
@@ -1395,23 +1395,22 @@ function DataPane() {
 
 function AboutPane() {
   const theme = useTheme();
-  const u = useUpdates((s) => s.state);
-  const checkForUpdates = useUpdates((s) => s.checkForUpdates);
-  const openDownloadPage = useUpdates((s) => s.openDownloadPage);
+  const u = useUpdater();
+  const checkForUpdates = u.checkForUpdates;
 
   const statusText =
-    u.status === "checking"   ? "Checking for updates…"
-    : u.status === "current"  ? `GAAN is up to date (v${u.current})`
-    : u.status === "available"? `Version ${u.version} is available`
-    : u.status === "error"    ? `Couldn't check for updates${u.error ? `: ${u.error}` : ""}`
-    : `Version ${u.current}`;
+    u.status === "checking" ? "Checking for updates…"
+    : u.status === "current" ? `GAAN is up to date (v${u.update?.currentVersion ?? CURRENT_APP_VERSION})`
+    : u.status === "available" ? `Version ${u.update?.latestVersion} is available`
+    : u.status === "error" ? `Couldn't check for updates${u.error ? `: ${u.error}` : ""}`
+    : `Version ${u.update?.currentVersion ?? CURRENT_APP_VERSION}`;
 
   return (
     <>
       <View style={[s.aboutBlock, { backgroundColor: theme.surface, borderColor: theme.hairlineColor }]}>
         <BrandLogo size={52} />
         <BrandWordmark height={22} />
-        <Text style={[s.aboutVersion, { color: theme.inkHi }]}>Version {u.current}</Text>
+        <Text style={[s.aboutVersion, { color: theme.inkHi }]}>Version {u.update?.currentVersion ?? CURRENT_APP_VERSION}</Text>
         <Text style={[s.aboutLicense, { color: theme.inkDim }]}>Free and open source under GPL-3.0</Text>
       </View>
 
@@ -1419,12 +1418,8 @@ function AboutPane() {
         <SettingRow
           icon={RefreshCw}
           title={statusText}
-          note={u.status === "available" ? `You have v${u.current}` : undefined}
-          onPress={
-            u.status === "available"
-              ? () => void openDownloadPage()
-              : () => void checkForUpdates()
-          }
+          note={u.status === "available" ? "The update prompt is ready" : "Check the latest stable release"}
+          onPress={() => void checkForUpdates(true)}
         />
       </Card>
 

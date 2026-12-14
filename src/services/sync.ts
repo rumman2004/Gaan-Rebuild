@@ -47,6 +47,7 @@ export function onSyncRestored(cb: (info: { stores: string[]; seq: number }) => 
 interface StoreMeta {
   syncedAt: number;
   changedAt: number;
+  remoteUpdatedAt?: number;
 }
 interface SyncMeta {
   stores: Record<string, StoreMeta>;
@@ -77,7 +78,11 @@ function loadMeta(): SyncMeta {
     for (const [k, v] of Object.entries(obj.stores as Record<string, unknown>)) {
       if (v && typeof v === "object") {
         const m = v as Record<string, unknown>;
-        stores[k] = { syncedAt: Number(m.syncedAt) || 0, changedAt: Number(m.changedAt) || 0 };
+        stores[k] = {
+          syncedAt: Number(m.syncedAt) || 0,
+          changedAt: Number(m.changedAt) || 0,
+          ...(Number.isFinite(Number(m.remoteUpdatedAt)) ? { remoteUpdatedAt: Number(m.remoteUpdatedAt) } : {}),
+        };
       }
     }
   }
@@ -304,12 +309,14 @@ async function pushStore(name: string, sb?: SbClient | null, userId?: string | n
   if (!sbc || !uid) return;
   const data = await persist.readData(name);
   if (data == null) return;
+  const updatedAt = new Date().toISOString();
   const { error } = await sbc.from("user_data").upsert(
-    { user_id: uid, store_name: name, payload: stripForUpload(name, data), updated_at: new Date().toISOString() },
+    { user_id: uid, store_name: name, payload: stripForUpload(name, data), updated_at: updatedAt },
     { onConflict: "user_id,store_name" }
   );
   if (error) throw new Error(error.message);
-  meta.stores[name] = { syncedAt: Date.now(), changedAt: Date.now() };
+  const now = Date.now();
+  meta.stores[name] = { syncedAt: now, changedAt: now, remoteUpdatedAt: Date.parse(updatedAt) };
   saveMeta();
   lastSyncAt = Date.now();
   lastError = null;
@@ -369,12 +376,16 @@ async function syncNowExclusive(): Promise<{ pushed: string[]; pulled: string[];
       const remote = remoteRow ? { payload: remoteRow.payload, updatedAt: remoteRow.updatedAt } : undefined;
       const cloudHealed = remoteRow?.sanitized === true;
       const localChanged = local != null && (m.changedAt > m.syncedAt || m.syncedAt === 0);
-      const remoteChanged = remote != null && remote.updatedAt > m.syncedAt;
+      // Compare the cloud row with the exact version this device last saw.
+      // syncedAt is local-clock metadata, so comparing it to updated_at can
+      // miss changes when the two devices' clocks differ.
+      const remoteChanged = remote != null && remote.updatedAt !== m.remoteUpdatedAt;
 
       if (local == null && remote) {
         await writeLocalStore(name, remote.payload);
         restored.add(name);
-        meta.stores[name] = { syncedAt: remote.updatedAt, changedAt: remote.updatedAt };
+        const now = Date.now();
+        meta.stores[name] = { syncedAt: now, changedAt: now, remoteUpdatedAt: remote.updatedAt };
         pulled.push(name);
         if (cloudHealed) await pushStore(name, sbc, userId);
         continue;
@@ -396,7 +407,6 @@ async function syncNowExclusive(): Promise<{ pushed: string[]; pulled: string[];
         await writeLocalStore(name, next);
         restored.add(name);
         await pushStore(name, sbc, userId);
-        meta.stores[name] = { syncedAt: Date.now(), changedAt: Date.now() };
         merged.push(name);
         continue;
       }
@@ -405,7 +415,8 @@ async function syncNowExclusive(): Promise<{ pushed: string[]; pulled: string[];
         const payload = withDeviceState(name, remote.payload, localDeviceState(name));
         await writeLocalStore(name, payload);
         restored.add(name);
-        meta.stores[name] = { syncedAt: remote.updatedAt, changedAt: remote.updatedAt };
+        const now = Date.now();
+        meta.stores[name] = { syncedAt: now, changedAt: now, remoteUpdatedAt: remote.updatedAt };
         pulled.push(name);
         if (cloudHealed) await pushStore(name, sbc, userId);
         continue;
@@ -445,10 +456,10 @@ export function restoreNow(): Promise<string[]> {
     if (!sbc || !userId) throw new Error("Sign in first.");
     const { data: rows, error } = await sbc
       .from("user_data")
-      .select("store_name,payload")
+      .select("store_name,payload,updated_at")
       .eq("user_id", userId);
     if (error) throw new Error("Cloud backup could not be read.");
-    const validatedRows = validateCloudRows(rows, false);
+    const validatedRows = validateCloudRows(rows, true);
     const pulled: string[] = [];
     try {
       for (const row of validatedRows) {
@@ -459,7 +470,8 @@ export function restoreNow(): Promise<string[]> {
         const payload = withDeviceState(name, row.payload, localDeviceState(name));
         await writeLocalStore(name, payload);
         pulled.push(name);
-        meta.stores[name] = { syncedAt: Date.now(), changedAt: Date.now() };
+        const now = Date.now();
+        meta.stores[name] = { syncedAt: now, changedAt: now, remoteUpdatedAt: Date.parse(row.updated_at!) };
         if (row.sanitized) await pushStore(name, sbc, userId);
       }
       saveMeta();
@@ -508,8 +520,8 @@ export async function syncIfRemoteNewer(): Promise<boolean> {
       const name = String((row as { store_name?: unknown }).store_name ?? "");
       if (!isSyncedStore(name)) return false;
       const remoteAt = new Date(String((row as { updated_at?: unknown }).updated_at ?? "")).getTime();
-      const localSyncedAt = currentMeta.stores[name]?.syncedAt ?? 0;
-      return Number.isFinite(remoteAt) && remoteAt > localSyncedAt;
+      const lastRemoteAt = currentMeta.stores[name]?.remoteUpdatedAt;
+      return Number.isFinite(remoteAt) && (lastRemoteAt == null || remoteAt !== lastRemoteAt);
     });
 
     if (!hasPendingLocal && !hasNewerRemote) return false;

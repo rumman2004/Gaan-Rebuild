@@ -33,6 +33,7 @@ import { ErrorBoundary } from "./src/components/ErrorBoundary";
 import { RootNavigator } from "./src/navigation/RootNavigator";
 import { OnboardingScreen } from "./src/screens/OnboardingScreen";
 import { NowPlayingModal } from "./src/components/NowPlayingModal";
+import { UpdateModal } from "./src/components/UpdateModal";
 import { OutputRouteModal } from "./src/components/AudioModals";
 import { AccountModals } from "./src/components/AccountModals";
 import { DialogModal } from "./src/components/DialogModal";
@@ -53,15 +54,17 @@ import { listenForDownloadProgress } from "./src/services/downloadsOrchestrator"
 import { listenForRooms, handleRoomInviteCode } from "./src/services/roomsController";
 import { watchSyncRestores } from "./src/services/syncRestore";
 import { engineBoot } from "./src/services/audio";
+import { startWidgetBridge } from "./src/services/widgets";
 import { warmMusicSession } from "./src/services/musicService";
 import { initAutoplay } from "./src/services/autoplay";
+import { initializeUpdater } from "./src/services/updater";
 import {
   checkInitialAudioFileLaunch,
   handleIncomingFileUris,
   isIncomingAudioLink,
 } from "./src/services/localLibrary";
 import { handleGoogleCallbackUrl, isGoogleOAuthCallbackUrl } from "./src/services/auth";
-import { verifySupabaseProject } from "./src/utils/config";
+import { assertSupabaseConfig, verifySupabaseProject } from "./src/utils/config";
 
 /* Keep the native splash on screen until we explicitly hide it */
 SplashScreen.preventAutoHideAsync().catch(() => {/* already hidden */});
@@ -136,7 +139,9 @@ function useBootstrap(onReady: () => void, onFatal: (message: string) => void) {
     (async () => {
       warmMusicSession();
       try {
-        await verifySupabaseProject();
+        // Validate the bundled project/key synchronously, but don't hold the
+        // first screen behind a network round trip (especially on cold/offline starts).
+        assertSupabaseConfig();
       } catch (err) {
         const message = err instanceof Error ? err.message : "GAAN could not start.";
         console.error("[Gaan] Supabase startup check failed:", message);
@@ -144,6 +149,9 @@ function useBootstrap(onReady: () => void, onFatal: (message: string) => void) {
         onReady();
         return;
       }
+      void verifySupabaseProject().catch((err) => {
+        console.warn("[Gaan] Supabase reachability check deferred:", err instanceof Error ? err.message : err);
+      });
 
       try {
         // 1. Owner / storage must be first
@@ -165,6 +173,7 @@ function useBootstrap(onReady: () => void, onFatal: (message: string) => void) {
 
         // 4. Local audio engine
         engineBoot();
+        startWidgetBridge();
 
         // 5. Autoplay and local-library check (don't block initial UI render on file link check)
         initAutoplay();
@@ -214,7 +223,10 @@ function Inner() {
   const session = useSession();
   const theme = useTheme();
 
+  useEffect(() => initializeUpdater(), []);
+
   const handleReady = useCallback(() => setBooted(true), []);
+  const handleIntroDone = useCallback(() => setIntroDone(true), []);
   useBootstrap(handleReady, setStartupError);
   useDeepLinks();
   useHardwareKeyboard();
@@ -271,6 +283,7 @@ function Inner() {
 
       {/* Global overlays — always rendered so stores can open them */}
       <NowPlayingModal />
+      <UpdateModal />
       <OutputRouteModal />
       <AccountModals />
       <DialogModal />
@@ -280,7 +293,7 @@ function Inner() {
 
       {/* Startup chime + animation overlay (shown once per session) */}
       {booted && !introDone ? (
-        <StartupIntro onDone={() => setIntroDone(true)} />
+        <StartupIntro onDone={handleIntroDone} />
       ) : null}
     </View>
   );

@@ -4,13 +4,13 @@
 # - push of `v*` tags: verifies, builds Android APK + iOS IPA in parallel, and publishes a GitHub Release.
 # - workflow_dispatch: manual trigger from Actions tab (`platforms`: both/android/ios, `android_variant`: release/debug-dev-client, optional `tag` for release).
 # Required GitHub Actions Secrets (Settings -> Secrets and variables -> Actions):
-#   Option A (individual secrets matching .env.example):
+#   Option A (individual secrets using the variable names listed below):
 #   GAAN_SUPABASE_URL
 #   GAAN_SUPABASE_KEY
 #     GAAN_YOUTUBE_API_KEY           (optional)
 #   Option B (single raw .env file secret):
 #     ENV_FILE                       (full .env contents; individual secrets act as overrides/fallbacks)
-# Optional Android release signing secrets (omit to sign with Expo's debug keystore for direct APK sideloading):
+# Required for tagged Android APK releases so users can install updates over existing builds:
 #     ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 
 name: Build Mobile (Android & iOS)
@@ -44,7 +44,7 @@ on:
           - release
           - debug-dev-client
       tag:
-        description: "Optional GitHub Release tag to attach artifacts to (e.g. v1.31). Empty = Actions artifacts only."
+        description: "Optional GitHub Release tag to attach artifacts to (must match package.json). Empty = Actions artifacts only."
         type: string
         required: false
         default: ""
@@ -79,6 +79,16 @@ jobs:
         id: meta
         run: |
           VERSION=$(node -p "require('./package.json').version")
+          EXPO_VERSION=$(npx expo config --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).version))")
+          if [ "$VERSION" != "$EXPO_VERSION" ]; then echo "::error::package.json ($VERSION) and Expo config ($EXPO_VERSION) versions differ."; exit 1; fi
+          TAG=""
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then TAG="${GITHUB_REF_NAME}"; fi
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then TAG="${{ inputs.tag }}"; fi
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "$TAG" ] && { [ "${{ inputs.platforms }}" != "both" ] || [ "${{ inputs.android_variant }}" = "debug-dev-client" ]; }; then
+            echo "::error::A release tag requires both production platforms."
+            exit 1
+          fi
+          if [ -n "$TAG" ] && [ "${TAG#v}" != "$VERSION" ]; then echo "::error::Release tag $TAG does not match app version $VERSION."; exit 1; fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Validate Expo public config
@@ -159,6 +169,10 @@ jobs:
             echo "custom_signing=true" >> "$GITHUB_OUTPUT"
             echo "Release keystore configured."
           else
+            if [[ "${GITHUB_REF}" == refs/tags/* ]] || { [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; }; then
+              echo "::error::Tagged APK releases require a stable Android signing keystore."
+              exit 1
+            fi
             echo "custom_signing=false" >> "$GITHUB_OUTPUT"
             echo "No release keystore secrets set; building with Expo default signing config."
           fi
@@ -178,6 +192,8 @@ jobs:
             ./gradlew assembleDebug --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a,x86_64
           else
             export NODE_ENV=production
+            VERSION="${{ needs.verify.outputs.version }}"
+            mkdir -p ../dist
             GRADLE_ARGS=(assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a)
             if [ "${{ steps.signing.outputs.custom_signing }}" = "true" ]; then
               GRADLE_ARGS+=(
@@ -188,6 +204,18 @@ jobs:
               )
             fi
             ./gradlew "${GRADLE_ARGS[@]}"
+            cp app/build/outputs/apk/release/app-release.apk "../dist/Gaan-Android-${VERSION}.apk"
+            ARM64_ARGS=(assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a)
+            if [ "${{ steps.signing.outputs.custom_signing }}" = "true" ]; then
+              ARM64_ARGS+=(
+                "-Pandroid.injected.signing.store.file=${{ github.workspace }}/android/app/release.keystore"
+                "-Pandroid.injected.signing.store.password=${KEYSTORE_PASS}"
+                "-Pandroid.injected.signing.key.alias=${KEY_ALIAS}"
+                "-Pandroid.injected.signing.key.password=${KEY_PASS:-$KEYSTORE_PASS}"
+              )
+            fi
+            ./gradlew "${ARM64_ARGS[@]}"
+            cp app/build/outputs/apk/release/app-release.apk "../dist/Gaan-Android-${VERSION}-arm64-v8a.apk"
           fi
 
       - name: Clean up temporary secrets
@@ -208,15 +236,15 @@ jobs:
             cp "$APK" "$OUT"
             (cd dist && sha256sum "Gaan-Android-${VERSION}-devclient.apk" > "Gaan-Android-${VERSION}-devclient.apk.sha256")
           else
-            APK="android/app/build/outputs/apk/release/app-release.apk"
+            APK="dist/Gaan-Android-${VERSION}.apk"
             test -s "$APK"
             unzip -l "$APK" | grep -q "assets/index.android.bundle" || {
               echo "::error::Missing assets/index.android.bundle inside release APK!"
               exit 1
             }
             OUT="dist/Gaan-Android-${VERSION}.apk"
-            cp "$APK" "$OUT"
             (cd dist && sha256sum "Gaan-Android-${VERSION}.apk" > "Gaan-Android-${VERSION}.apk.sha256")
+            (cd dist && sha256sum "Gaan-Android-${VERSION}-arm64-v8a.apk" > "Gaan-Android-${VERSION}-arm64-v8a.apk.sha256")
           fi
           ls -lh dist/
 
@@ -326,7 +354,7 @@ jobs:
           mkdir -p dist/Payload
           cp -R "$APP_PATH" dist/Payload/
           VERSION="${{ needs.verify.outputs.version }}"
-          IPA="Gaan-iOS-${VERSION}-unsigned.ipa"
+          IPA="Gaan-IOS-${VERSION}.ipa"
           (cd dist && zip -qry "$IPA" Payload && rm -rf Payload && shasum -a 256 "$IPA" > "${IPA}.sha256")
           ls -lh dist/
 
@@ -335,8 +363,8 @@ jobs:
         with:
           name: gaan-ios
           path: |
-            dist/Gaan-iOS-*-unsigned.ipa
-            dist/Gaan-iOS-*-unsigned.ipa.sha256
+            dist/Gaan-IOS-*.ipa
+            dist/Gaan-IOS-*.ipa.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -361,6 +389,12 @@ jobs:
       - name: List release assets
         run: ls -lh release-assets/
 
+      - name: Create combined checksum manifest
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum Gaan-Android-${{ needs.verify.outputs.version }}.apk Gaan-Android-${{ needs.verify.outputs.version }}-arm64-v8a.apk Gaan-IOS-${{ needs.verify.outputs.version }}.ipa > SHA256SUMS.txt
+
       - name: Attach assets to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -369,3 +403,14 @@ jobs:
           files: release-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify published release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --json assets --jq '.assets[].name' | sort > /tmp/release-assets.txt
+          printf '%s\n' "Gaan-Android-${VERSION}.apk" "Gaan-Android-${VERSION}.apk.sha256" "Gaan-Android-${VERSION}-arm64-v8a.apk" "Gaan-Android-${VERSION}-arm64-v8a.apk.sha256" "Gaan-IOS-${VERSION}.ipa" "Gaan-IOS-${VERSION}.ipa.sha256" "SHA256SUMS.txt" | sort > /tmp/expected-assets.txt
+          diff -u /tmp/expected-assets.txt /tmp/release-assets.txt

@@ -15,52 +15,73 @@ export function StartupIntro({ onDone }: { onDone?: () => void }) {
   const reduceMotion = useSettings((s) => s.reduceAnimation);
   const [visible, setVisible] = useState(true);
   const [fading, setFading] = useState(false);
+  const onDoneRef = useRef(onDone);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  }, [onDone]);
   const opacity = useRef(new Animated.Value(1)).current;
   const scale = useRef(new Animated.Value(0.88)).current;
   const ringScale = useRef(new Animated.Value(0.7)).current;
   const ringOpacity = useRef(new Animated.Value(0.6)).current;
 
   useEffect(() => {
+    let cancelled = false;
+    let entrance: Animated.CompositeAnimation | null = null;
+    let exit: Animated.CompositeAnimation | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    if (reduceMotion) {
+      timer = setTimeout(() => {
+        setVisible(false);
+        onDoneRef.current?.();
+      }, 120);
+      return () => {
+        cancelled = true;
+        if (timer) clearTimeout(timer);
+      };
+    }
+
     void (async () => {
       try {
         const asset = Asset.fromModule(require("../assets/brand/intro-chime.wav"));
         await asset.downloadAsync();
+        if (cancelled) return;
         const uri = asset.localUri ?? asset.uri;
         if (uri) await playIntroSoundAsset(uri);
       } catch {
-        /* ignore audio intro failures */
+        /* Intro audio is optional; never delay the UI for it. */
       }
     })();
 
-    if (reduceMotion) {
-      const t = setTimeout(() => {
-        setVisible(false);
-        onDone?.();
-      }, 280);
-      return () => clearTimeout(t);
-    }
-
-    Animated.parallel([
+    entrance = Animated.parallel([
       Animated.spring(scale, { toValue: 1, friction: 7, tension: 95, useNativeDriver: true }),
-      Animated.timing(ringScale, { toValue: 1.55, duration: 600, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(ringOpacity, { toValue: 0, duration: 600, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-    ]).start();
+      Animated.timing(ringScale, { toValue: 1.45, duration: 480, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(ringOpacity, { toValue: 0, duration: 480, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+    ]);
+    entrance.start();
 
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       setFading(true);
-      Animated.timing(opacity, {
+      exit = Animated.timing(opacity, {
         toValue: 0,
-        duration: 260,
+        duration: 220,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
-      }).start(() => {
-        setVisible(false);
-        onDone?.();
       });
-    }, 600);
+      exit.start(({ finished }) => {
+        if (!finished || cancelled) return;
+        setVisible(false);
+        onDoneRef.current?.();
+      });
+    }, 500);
 
-    return () => clearTimeout(timer);
-  }, [reduceMotion, onDone, opacity, scale, ringScale, ringOpacity]);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      entrance?.stop();
+      exit?.stop();
+    };
+  }, [reduceMotion, opacity, scale, ringScale, ringOpacity]);
 
   if (!visible) return null;
 

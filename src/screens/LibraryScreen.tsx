@@ -9,9 +9,11 @@ import {
   BarChart3,
   Download,
   Folder,
+  Grid2X2,
   HardDrive,
   Heart,
   Library,
+  List,
   MoreHorizontal,
   Play,
 } from "lucide-react-native";
@@ -44,6 +46,7 @@ export function LibraryScreen() {
   const spotifyConnected = useSpotify((s) => s.status.connected);
 
   const [tab, setTab] = useState<LibFilter>("all");
+  const [playlistLayout, setPlaylistLayout] = useState<"grid" | "list">("grid");
   const doneDownloads = useMemo(
     () => Object.values(downloads).filter((d) => d.status === "done"),
     [downloads]
@@ -201,6 +204,38 @@ export function LibraryScreen() {
         </View>
       )}
 
+      {(tab === "all" || tab === "playlists") && (
+        <View style={styles.sectionBlock}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <Text style={[styles.secHead, { color: theme.inkHi }]}>Playlists</Text>
+            <View style={{ flexDirection: "row", gap: 6 }}>
+              {(["grid", "list"] as const).map((mode) => {
+                const Icon = mode === "grid" ? Grid2X2 : List;
+                return <Pressable key={mode} onPress={() => setPlaylistLayout(mode)} accessibilityRole="button" accessibilityLabel={`${mode} view`} style={{ padding: 8, borderRadius: 10, backgroundColor: playlistLayout === mode ? theme.elevated : "transparent" }}><Icon size={18} color={playlistLayout === mode ? theme.inkHi : theme.inkDim} /></Pressable>;
+              })}
+            </View>
+          </View>
+          {unfiledPlaylists.length === 0 ? (
+            <EmptyState
+              icon={Heart}
+              title="No custom playlists yet"
+              body="Tap Create above to make a playlist or import one from Spotify, CSV, or M3U8."
+            />
+          ) : (
+            <View style={playlistLayout === "grid" ? styles.grid : { gap: 8 }}>
+              {unfiledPlaylists.map((p) => playlistLayout === "grid" ? (
+                <PlaylistStack key={p.id} playlist={p} size={cardSize} />
+              ) : (
+                <Pressable key={p.id} onPress={() => navigate({ name: "playlist", param: p.id })} style={[styles.folderRow, { backgroundColor: theme.elevated, borderColor: theme.hairlineColor }]}>
+                  <Artwork src={p.tracks[0]?.thumb ?? p.artistThumb} size={48} radius={8} />
+                  <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: theme.inkHi, fontSize: 15, fontWeight: "700" }} numberOfLines={1}>{p.name}</Text><Text style={{ color: theme.inkDim, fontSize: 12 }}>{plural(p.tracks.length, "song", "songs")}</Text></View>
+                </Pressable>
+              ))}
+            </View>
+          )}
+        </View>
+      )}
+
       {(tab === "all" || tab === "artists") && followedArtists.length > 0 && (
         <View style={styles.sectionBlock}>
           <Text style={[styles.secHead, { color: theme.inkHi }]}>Artists</Text>
@@ -218,25 +253,6 @@ export function LibraryScreen() {
               </Pressable>
             ))}
           </View>
-        </View>
-      )}
-
-      {(tab === "all" || tab === "playlists") && (
-        <View style={styles.sectionBlock}>
-          <Text style={[styles.secHead, { color: theme.inkHi }]}>Playlists</Text>
-          {unfiledPlaylists.length === 0 ? (
-            <EmptyState
-              icon={Heart}
-              title="No custom playlists yet"
-              body="Tap Create above to make a playlist or import one from Spotify, CSV, or M3U8."
-            />
-          ) : (
-            <View style={styles.grid}>
-              {unfiledPlaylists.map((p) => (
-                <PlaylistStack key={p.id} playlist={p} size={cardSize} />
-              ))}
-            </View>
-          )}
         </View>
       )}
 

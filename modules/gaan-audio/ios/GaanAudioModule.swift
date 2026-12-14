@@ -439,6 +439,17 @@ public class GaanAudioModule: Module {
       center.nowPlayingInfo = nil
       return
     }
+    let artUrl = meta["artworkUri"] as? String
+    if artUrl != lastArtworkUrl {
+      lastArtworkUrl = artUrl
+      cachedArtwork = brandedArtwork(nil)
+      if let uri = artUrl, let url = urlFromString(uri) {
+        loadNowPlayingArtwork(from: url, matching: uri)
+      }
+    }
+    if cachedArtwork == nil {
+      cachedArtwork = brandedArtwork(nil)
+    }
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: (meta["title"] as? String) ?? "",
       MPMediaItemPropertyArtist: (meta["artist"] as? String) ?? "",
@@ -451,26 +462,79 @@ public class GaanAudioModule: Module {
       info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
     }
     center.nowPlayingInfo = info
+  }
 
-    let artUrl = meta["artworkUri"] as? String
-    if let uri = artUrl, uri != lastArtworkUrl {
-      lastArtworkUrl = uri
-      cachedArtwork = nil
-      if let url = urlFromString(uri) {
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-          guard let self = self, let d = data, let img = UIImage(data: d) else { return }
-          DispatchQueue.main.async {
-            if self.lastArtworkUrl == uri {
-              self.cachedArtwork = img
-              if var cur = MPNowPlayingInfoCenter.default().nowPlayingInfo {
-                cur[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
-                MPNowPlayingInfoCenter.default().nowPlayingInfo = cur
-              }
-            }
-          }
-        }.resume()
+  private func loadNowPlayingArtwork(from url: URL, matching uri: String) {
+    let finish: (UIImage?) -> Void = { [weak self] image in
+      guard let self, let image else { return }
+      DispatchQueue.main.async {
+        guard self.lastArtworkUrl == uri else { return }
+        let brandedImage = self.brandedArtwork(image)
+        self.cachedArtwork = brandedImage
+        if var current = MPNowPlayingInfoCenter.default().nowPlayingInfo {
+          current[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: brandedImage.size) { _ in brandedImage }
+          MPNowPlayingInfoCenter.default().nowPlayingInfo = current
+        }
       }
     }
+
+    if url.isFileURL {
+      DispatchQueue.global(qos: .utility).async {
+        finish((try? Data(contentsOf: url)).flatMap(UIImage.init(data:)))
+      }
+    } else {
+      URLSession.shared.dataTask(with: url) { data, _, _ in
+        finish(data.flatMap(UIImage.init(data:)))
+      }.resume()
+    }
+  }
+
+  private func brandedArtwork(_ image: UIImage?) -> UIImage {
+    let canvasSize = image?.size ?? CGSize(width: 512, height: 512)
+    let logo = gaanLogoImage()
+    let renderer = UIGraphicsImageRenderer(size: canvasSize)
+    return renderer.image { context in
+      if let image {
+        image.draw(in: CGRect(origin: .zero, size: canvasSize))
+      } else {
+        UIColor(red: 0.12, green: 0.08, blue: 0.14, alpha: 1).setFill()
+        context.fill(CGRect(origin: .zero, size: canvasSize))
+      }
+
+      let shortSide = min(canvasSize.width, canvasSize.height)
+      let fontSize = max(12, shortSide * 0.095)
+      let wordFont = UIFont.systemFont(ofSize: fontSize * 0.78, weight: .bold)
+      let word = "GAAN" as NSString
+      let wordSize = word.size(withAttributes: [.font: wordFont])
+      let inset = max(8, shortSide * 0.04)
+      let badgeHeight = max(28, shortSide * 0.14)
+      let logoSize = badgeHeight * 0.78
+      let badgeWidth = logoSize + wordSize.width + inset * 2.2
+      let badge = CGRect(
+        x: canvasSize.width - badgeWidth - inset,
+        y: canvasSize.height / 2 - badgeHeight / 2,
+        width: badgeWidth,
+        height: badgeHeight
+      )
+
+      context.cgContext.setFillColor(UIColor.black.withAlphaComponent(0.68).cgColor)
+      context.cgContext.addPath(UIBezierPath(roundedRect: badge, cornerRadius: badgeHeight / 2).cgPath)
+      context.cgContext.fillPath()
+
+      let logoRect = CGRect(x: badge.minX + inset, y: badge.midY - logoSize / 2, width: logoSize, height: logoSize)
+      logo?.draw(in: logoRect)
+      word.draw(
+        at: CGPoint(x: logoRect.maxX + inset * 0.22, y: badge.midY - wordSize.height / 2),
+        withAttributes: [.font: wordFont, .foregroundColor: UIColor.white]
+      )
+    }
+  }
+
+  private func gaanLogoImage() -> UIImage? {
+    let moduleBundle = Bundle(for: GaanAudioModule.self)
+    let resourceBundle = moduleBundle.url(forResource: "GaanAudio", withExtension: "bundle")
+      .flatMap { Bundle(url: $0) } ?? moduleBundle
+    return UIImage(named: "Gaan-logo", in: resourceBundle, compatibleWith: nil)
   }
 
   private func listOutputs() -> [[String: Any]] {
