@@ -393,10 +393,11 @@ jobs:
       - name: Verify published release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.verify.outputs.version }}
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          gh release view "$TAG" --json assets --jq '.assets[].name' | sort > /tmp/release-assets.txt
+          gh release view "$TAG" --repo "$GH_REPO" --json assets --jq '.assets[].name' | sort > /tmp/release-assets.txt
           printf '%s\n' "Gaan-Android-${VERSION}.apk" "Gaan-Android-${VERSION}.apk.sha256" "Gaan-Android-${VERSION}-arm64-v8a.apk" "Gaan-Android-${VERSION}-arm64-v8a.apk.sha256" "Gaan-IOS-${VERSION}.ipa" "Gaan-IOS-${VERSION}.ipa.sha256" "SHA256SUMS.txt" | sort > /tmp/expected-assets.txt
           diff -u /tmp/expected-assets.txt /tmp/release-assets.txt
