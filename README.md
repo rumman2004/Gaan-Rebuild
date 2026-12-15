@@ -64,7 +64,7 @@ Configure under **Settings -> Secrets and variables -> Actions**:
 | `GAAN_SUPABASE_URL` | Yes (if not using `ENV_FILE`) | Supabase project URL for auth, sync, and Rooms |
 | `GAAN_SUPABASE_KEY` | Yes (if not using `ENV_FILE`) | Supabase publishable/anon key |
 | `GAAN_YOUTUBE_API_KEY` | Optional | Optional build-time PO-token key |
-| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Optional | Release keystore signing for Android (falls back to Expo debug signing when omitted) |
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Required for tagged releases | Release keystore signing for Android. Encode the binary `.keystore`/`.jks` directly (`[Convert]::ToBase64String([IO.File]::ReadAllBytes("release.keystore"))` in PowerShell without `>` UTF-16 redirection, or `base64 -w0 release.keystore` on Linux / `base64 -i release.keystore \| tr -d '\n'` on macOS). |
 
 ---
 
