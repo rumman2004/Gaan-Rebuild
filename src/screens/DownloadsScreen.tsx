@@ -110,7 +110,7 @@ export function DownloadsScreen() {
             const isDone = item.status === "done";
             const isCurrent = isDone && currentId === item.track.id;
             const playIdx = playableTracks.findIndex((t) => t.id === item.track.id);
-            const pct = Math.round(item.progress * 100);
+            const pct = isDone ? 100 : Math.min(99, Math.floor(Math.max(0, item.progress) * 100));
 
             return (
               <Pressable

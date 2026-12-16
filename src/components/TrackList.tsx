@@ -19,7 +19,7 @@ export function DownloadBadge({ id }: { id: string }) {
   const theme = useTheme();
   const dl = useLibrary((s) => s.downloads[id]);
   if (!dl) return null;
-  if (dl.status === "downloading") {
+  if (dl.status === "downloading" || dl.status === "queued") {
     return (
       <View style={styles.badgeSlot}>
         <ActivityIndicator size="small" color={theme.inkHi} />

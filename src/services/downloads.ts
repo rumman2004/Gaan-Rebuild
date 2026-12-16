@@ -8,12 +8,14 @@ import * as Sharing from "expo-sharing";
 import type { Track } from "../types";
 import { upgradeThumb } from "../utils/artwork";
 import { tagM4a, type M4aTags } from "../utils/m4aTags";
-import { resolveStream } from "./musicService";
+import { resolveStream, retryStream, type ResolvedStream } from "./musicService";
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const MAX_CONCURRENT = 2;
+/** No progress bytes for this long aborts the hung request so we resume on a fresh URL. */
+const STALL_MS = 20_000;
 const ATTEMPTS = 4;
 
 type QueueState =
@@ -203,6 +205,131 @@ async function drain(): Promise<void> {
   }
 }
 
+export function buildDownloadHeaders(
+  streamHeaders: Record<string, string> | undefined,
+  from: number
+): Record<string, string> {
+  return {
+    "User-Agent": UA,
+    ...streamHeaders,
+    Range: `bytes=${from}-`,
+  };
+}
+
+function sameRendition(a: ResolvedStream, b: ResolvedStream): boolean {
+  if (a.itag == null || b.itag == null || a.itag !== b.itag) return false;
+  if (a.clen != null && b.clen != null && a.clen !== b.clen) return false;
+  return true;
+}
+
+async function moveOrWrite(src: File, dest: File, overwrite = false): Promise<void> {
+  try {
+    await src.move(dest, overwrite ? { overwrite: true } : undefined);
+  } catch {
+    const data = await src.bytes();
+    await dest.write(data);
+    if (src.exists) src.delete();
+  }
+}
+
+async function downloadSegment(
+  trackId: string,
+  stream: ResolvedStream,
+  targetFile: File,
+  fromOffset: number,
+  knownTotal: number,
+  ctrl: AbortController,
+  onProgress: (downloaded: number, total: number, segTotal: number) => void
+): Promise<{ resultFile: File | null; segTotal: number }> {
+  const attemptCtrl = new AbortController();
+  const onParentAbort = (): void => attemptCtrl.abort();
+  ctrl.signal.addEventListener("abort", onParentAbort, { once: true });
+
+  let stalled = false;
+  let lastBytes = 0;
+  let segTotal = 0;
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
+  let task: DownloadTask | null = null;
+
+  const armStall = (): void => {
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      stalled = true;
+      attemptCtrl.abort();
+      task?.cancel();
+    }, STALL_MS);
+  };
+
+  try {
+    armStall();
+    task = new DownloadTask(stream.url, targetFile, {
+      headers: buildDownloadHeaders(stream.headers, fromOffset),
+      signal: attemptCtrl.signal,
+      onProgress: ({ bytesWritten, totalBytes }) => {
+        if (bytesWritten > lastBytes) {
+          lastBytes = bytesWritten;
+          armStall();
+        }
+        if (totalBytes > 0) segTotal = totalBytes;
+        // If a server ignored Range and started from byte 0 (200 OK), its
+        // reported length matches the full file rather than the remaining slice.
+        const ignoredRange =
+          fromOffset > 0 && knownTotal > 0 && totalBytes === knownTotal;
+        const base = ignoredRange ? 0 : fromOffset;
+        const effectiveTotal =
+          knownTotal > 0
+            ? knownTotal
+            : totalBytes > 0
+              ? base + totalBytes
+              : 0;
+        onProgress(base + bytesWritten, effectiveTotal, segTotal);
+      },
+    });
+    activeTasks.set(trackId, task);
+    const resultFile = await task.downloadAsync();
+    return { resultFile, segTotal };
+  } catch (err) {
+    if (stalled && !ctrl.signal.aborted) {
+      throw new Error("download stalled");
+    }
+    throw err;
+  } finally {
+    if (stallTimer) clearTimeout(stallTimer);
+    ctrl.signal.removeEventListener("abort", onParentAbort);
+    if (activeTasks.get(trackId) === task) activeTasks.delete(trackId);
+  }
+}
+
+async function mergeSegmentIntoPart(
+  partFile: File,
+  segFile: File,
+  fromOffset: number,
+  expectedTotal: number,
+  segTotal: number,
+  hadError: boolean
+): Promise<void> {
+  const segSize = segFile.exists ? (segFile.size ?? 0) : 0;
+  if (segSize === 0) {
+    if (segFile.exists) segFile.delete();
+    return;
+  }
+  const serverSentFull =
+    expectedTotal > 0 &&
+    (segTotal === expectedTotal || segSize > expectedTotal - fromOffset);
+  if (serverSentFull) {
+    if (hadError && segSize < fromOffset) {
+      if (segFile.exists) segFile.delete();
+      return;
+    }
+    if (partFile.exists) partFile.delete();
+    await moveOrWrite(segFile, partFile, true);
+    return;
+  }
+  const chunk = await segFile.bytes();
+  await partFile.write(chunk, { append: true });
+  if (segFile.exists) segFile.delete();
+}
+
 async function runDownload(
   track: Track,
   dirOverride?: string,
@@ -212,6 +339,8 @@ async function runDownload(
   const ctrl = new AbortController();
   controllers.set(track.id, ctrl);
   let partFile: File | null = null;
+  let segFile: File | null = null;
+  let tagFile: File | null = null;
   const checkCancelled = (): void => {
     if (ctrl.signal.aborted) throw new Error("cancelled");
   };
@@ -227,48 +356,116 @@ async function runDownload(
     let stream = await abortable(resolveStream(track.id, true, maxKbps, true), ctrl.signal);
     checkCancelled();
 
-    partFile = new File(Paths.cache, `.GAAN-${track.id}-${Date.now()}.part`);
+    const stamp = Date.now();
+    partFile = new File(Paths.cache, `.GAAN-${track.id}-${stamp}.part`);
     emit({ type: "start", id: track.id });
-    state.set(track.id, { phase: "running", downloaded: 0, total: 0 });
+    state.set(track.id, { phase: "running", downloaded: 0, total: stream.clen ?? 0 });
 
     let lastEmit = 0;
+    let observedTotal = stream.clen ?? 0;
+
     for (let attempt = 1; ; attempt++) {
+      let from = partFile.exists ? (partFile.size ?? 0) : 0;
+      if (observedTotal <= 0 && from > 0) {
+        partFile.delete();
+        from = 0;
+      }
+
+      const expectedBeforeAttempt = stream.clen || observedTotal;
+      if (expectedBeforeAttempt > 0 && from >= expectedBeforeAttempt) {
+        if (from === expectedBeforeAttempt) {
+          lastEmit = Date.now();
+          state.set(track.id, { phase: "running", downloaded: from, total: expectedBeforeAttempt });
+          emit({ type: "progress", id: track.id, downloaded: from, total: expectedBeforeAttempt });
+          break;
+        }
+        partFile.delete();
+        from = 0;
+      }
+
+      const targetFile =
+        from > 0
+          ? new File(Paths.cache, `.GAAN-${track.id}-${stamp}-seg${attempt}.part`)
+          : partFile;
+      segFile = targetFile === partFile ? null : targetFile;
+      let segTotal = 0;
+      let transferErr: unknown = null;
+      let resultFile: File | null = null;
+
       try {
-        if (partFile.exists) partFile.delete();
-        const task = new DownloadTask(stream.url, partFile, {
-          headers: { "User-Agent": UA },
-          signal: ctrl.signal,
-          onProgress: ({ bytesWritten, totalBytes }) => {
+        if (targetFile.exists) targetFile.delete();
+        const res = await downloadSegment(
+          track.id,
+          stream,
+          targetFile,
+          from,
+          observedTotal,
+          ctrl,
+          (downloaded, total, reportedSegTotal) => {
+            if (total > observedTotal) observedTotal = total;
+            if (reportedSegTotal > 0) segTotal = reportedSegTotal;
             const now = Date.now();
             if (now - lastEmit > 250) {
               lastEmit = now;
-              state.set(track.id, {
-                phase: "running",
-                downloaded: bytesWritten,
-                total: totalBytes,
-              });
-              emit({
-                type: "progress",
-                id: track.id,
-                downloaded: bytesWritten,
-                total: totalBytes,
-              });
+              state.set(track.id, { phase: "running", downloaded, total });
+              emit({ type: "progress", id: track.id, downloaded, total });
             }
-          },
-        });
-        activeTasks.set(track.id, task);
-        const resultFile = await task.downloadAsync();
-        activeTasks.delete(track.id);
-        if (!resultFile || !partFile.exists || (partFile.size ?? 0) === 0) {
+          }
+        );
+        resultFile = res.resultFile;
+        if (res.segTotal > 0) segTotal = res.segTotal;
+      } catch (err) {
+        transferErr = err;
+      }
+
+      checkCancelled();
+
+      if (segFile) {
+        if (observedTotal > 0 && segFile.exists && (segFile.size ?? 0) > 0) {
+          try {
+            await mergeSegmentIntoPart(partFile, segFile, from, observedTotal, segTotal, transferErr !== null);
+          } catch {
+            if (segFile.exists) segFile.delete();
+          }
+        } else if (segFile.exists) {
+          segFile.delete();
+        }
+        segFile = null;
+      }
+
+      try {
+        const totalWritten = partFile.exists ? (partFile.size ?? 0) : 0;
+        const expected = stream.clen || observedTotal;
+        const completeByExpected = expected > 0 && totalWritten === expected;
+        if (transferErr && !completeByExpected) throw transferErr;
+        if (!completeByExpected && (!resultFile || totalWritten === 0)) {
           throw new Error("download ended empty");
         }
+        if (expected > 0 && totalWritten < expected) {
+          throw new Error("download ended early");
+        }
+        if (expected > 0 && totalWritten > expected) {
+          partFile.delete();
+          throw new Error("download size mismatch");
+        }
+        lastEmit = Date.now();
+        const finalTotal = expected > 0 ? expected : totalWritten;
+        state.set(track.id, { phase: "running", downloaded: totalWritten, total: finalTotal });
+        emit({ type: "progress", id: track.id, downloaded: totalWritten, total: finalTotal });
         break;
       } catch (err) {
-        activeTasks.delete(track.id);
         checkCancelled();
         if (attempt >= ATTEMPTS) throw err;
         await abortable(new Promise((r) => setTimeout(r, attempt * 1500)), ctrl.signal);
-        stream = await abortable(resolveStream(track.id, true, maxKbps, true), ctrl.signal);
+        retryStream(track.id);
+        const next = await abortable(resolveStream(track.id, true, maxKbps, true), ctrl.signal);
+        if (!sameRendition(next, stream)) {
+          if (partFile.exists) partFile.delete();
+          observedTotal = next.clen ?? 0;
+        } else if (next.clen && next.clen > observedTotal) {
+          observedTotal = next.clen;
+        }
+        stream = next;
       }
     }
     checkCancelled();
@@ -284,21 +481,30 @@ async function runDownload(
           album: track.album || undefined,
           cover,
         });
-        await partFile.write(tagged);
+        tagFile = new File(Paths.cache, `.GAAN-${track.id}-${stamp}.tag`);
+        if (tagFile.exists) tagFile.delete();
+        await tagFile.write(tagged);
+        if (tagFile.exists && (tagFile.size ?? 0) > 0) {
+          await moveOrWrite(tagFile, partFile, true);
+        }
+        tagFile = null;
       } catch {
+        if (tagFile?.exists) {
+          try {
+            tagFile.delete();
+          } catch {
+            /* ignore */
+          }
+        }
+        tagFile = null;
         /* keep untagged file if container doesn't support iTunes ilst */
       }
       checkCancelled();
     }
 
     const dest = claimDestFile(targetDir, `${sanitizeFilename(`${track.artist} - ${track.title}`)}${ext}`);
-    try {
-      await partFile.move(dest);
-    } catch {
-      const data = await partFile.bytes();
-      await dest.write(data);
-      if (partFile.exists) partFile.delete();
-    }
+    await moveOrWrite(partFile, dest);
+    partFile = null;
 
     if (exportCompat) {
       void Sharing.isAvailableAsync()
@@ -311,11 +517,13 @@ async function runDownload(
     state.delete(track.id);
     emit({ type: "done", id: track.id, path: dest.uri });
   } catch (err) {
-    if (partFile?.exists) {
-      try {
-        partFile.delete();
-      } catch {
-        /* ignore */
+    for (const tmp of [segFile, tagFile, partFile]) {
+      if (tmp?.exists) {
+        try {
+          tmp.delete();
+        } catch {
+          /* ignore */
+        }
       }
     }
     if (ctrl.signal.aborted) {

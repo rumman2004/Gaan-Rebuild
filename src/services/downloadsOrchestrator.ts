@@ -127,6 +127,7 @@ export function listenForDownloadProgress(): () => void {
   const offEvent = dlSvc.addDownloadListener((e) => {
     const lib = useLibrary.getState();
     if (e.type === "start") {
+      buffer.flush(e.id);
       applyProgress(e.id, 0, 0);
     } else if (e.type === "progress") {
       buffer.push(e.id, e.downloaded ?? 0, e.total ?? 0);
