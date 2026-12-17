@@ -59,7 +59,9 @@ export const useSpotify = create<SpotifyState>((set, get) => ({
 
 export function watchSpotify(): () => void {
   let last = 0;
+  let active = true;
   const reread = (): void => {
+    if (!active) return;
     if (Date.now() - last < 15_000) return;
     last = Date.now();
     void useSpotify.getState().refresh().catch(() => undefined);
@@ -69,10 +71,15 @@ export function watchSpotify(): () => void {
   };
   reread();
   const sub = AppState.addEventListener("change", (next) => {
+    active = next === "active";
     if (next === "active") whenConnected();
   });
-  const timer = setInterval(whenConnected, 5 * 60_000);
+  const timer = setInterval(() => {
+    if (!active) return;
+    whenConnected();
+  }, 5 * 60_000);
   return () => {
+    active = false;
     sub.remove();
     clearInterval(timer);
   };

@@ -3,6 +3,7 @@
  * Supports duration timers up to 720m and "End of this song" mode with a 10s smooth fade-out.
  */
 import { create } from "zustand";
+import { AppState } from "react-native";
 import { usePlayer } from "./player";
 import { stopHere } from "./room";
 
@@ -43,6 +44,11 @@ interface SleepState {
 }
 
 let ticker: ReturnType<typeof setInterval> | null = null;
+let tickerActive = true;
+
+AppState.addEventListener("change", (next) => {
+  tickerActive = next === "active";
+});
 
 function stopTicker(): void {
   if (ticker != null) clearInterval(ticker);
@@ -50,6 +56,7 @@ function stopTicker(): void {
 }
 
 function tick(): void {
+  if (!tickerActive) return;
   const s = useSleepTimer.getState();
   let level = 1;
   if (s.endsAt != null) {

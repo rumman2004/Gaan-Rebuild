@@ -84,7 +84,7 @@ export function useStreak(): { current: number; best: number } | null {
       sub.remove();
       clearTimeout(timer);
     };
-  }, [tick]);
+  }, []);
 
   if (!days) return null;
   const now = new Date();

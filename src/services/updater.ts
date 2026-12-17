@@ -250,8 +250,14 @@ export function initializeUpdater(): () => void {
   initialized = true;
   void AsyncStorage.getItem(SKIP_KEY).then((skippedVersion) => setSkipped(skippedVersion)).catch(() => undefined);
   void useUpdater.getState().checkForUpdates();
+  let foregroundChecked = false;
   const subscription = AppState.addEventListener("change", (state) => {
-    if (state === "active") void useUpdater.getState().checkForUpdates();
+    if (state === "active") {
+      if (foregroundChecked) return;
+      foregroundChecked = true;
+      setTimeout(() => { foregroundChecked = false; }, 60_000);
+      void useUpdater.getState().checkForUpdates();
+    }
   });
   return () => {
     subscription.remove();

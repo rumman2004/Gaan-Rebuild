@@ -6,6 +6,7 @@
 import React, { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   Animated,
+  AppState,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -74,6 +75,12 @@ function WordLine({
   const storePos = usePlayer((s) => s.position);
   const [livePos, setLivePos] = useState(storePos);
   const lastSyncRef = useRef({ pos: storePos, at: Date.now() });
+  const [appState, setAppState] = useState(AppState.currentState);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (next) => setAppState(next));
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     lastSyncRef.current = { pos: storePos, at: Date.now() };
@@ -81,14 +88,14 @@ function WordLine({
   }, [storePos]);
 
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || appState !== "active") return;
     const rate = useSettings.getState().playbackSpeed || 1;
     const id = setInterval(() => {
       const elapsed = ((Date.now() - lastSyncRef.current.at) / 1000) * rate;
       setLivePos(lastSyncRef.current.pos + elapsed);
     }, 80);
     return () => clearInterval(id);
-  }, [playing]);
+  }, [playing, appState]);
 
   const pos = livePos - offset;
   const typo = lineTypography(variant);

@@ -2,7 +2,7 @@
  * Sleep Timer & Audio Output Route Picker Controls — ported from SOURCE PlayerBar/audio-output.
  */
 import React, { useEffect, useState } from "react";
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AppState, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Bluetooth, Check, Headphones, Moon, Speaker, Volume2, X } from "lucide-react-native";
 import { useOutputDevices, setOutputDevice } from "../services/audio";
@@ -23,13 +23,22 @@ export function useSleepStatus(): { left: string | null; endOfSong: boolean; sta
   const endsAt = useSleepTimer((s) => s.endsAt);
   const endOfSong = useSleepTimer((s) => s.endOfSong);
   const [now, setNow] = useState(() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
+  const [appState, setAppState] = useState(AppState.currentState);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (next) => setAppState(next));
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     if (endsAt == null) return;
     setNow(typeof performance !== "undefined" ? performance.now() : Date.now());
-    const id = setInterval(() => setNow(typeof performance !== "undefined" ? performance.now() : Date.now()), 1000);
+    const id = setInterval(() => {
+      if (appState !== "active") return;
+      setNow(typeof performance !== "undefined" ? performance.now() : Date.now());
+    }, 1000);
     return () => clearInterval(id);
-  }, [endsAt]);
+  }, [endsAt, appState]);
 
   const left = endsAt != null ? formatSleepLeft(endsAt - now) : null;
   const status = endOfSong ? "Stops after this song" : left ? `Stops in ${left}` : null;
