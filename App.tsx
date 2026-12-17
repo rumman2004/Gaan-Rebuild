@@ -27,6 +27,7 @@ import * as SplashScreen from "expo-splash-screen";
 import * as Linking from "expo-linking";
 import * as NavigationBar from "expo-navigation-bar";
 import { StatusBar } from "expo-status-bar";
+import * as SystemUI from "expo-system-ui";
 
 import { DynamicThemeProvider, useTheme } from "./src/theme";
 import { ErrorBoundary } from "./src/components/ErrorBoundary";
@@ -79,7 +80,10 @@ function ThemedStatusBar() {
     if (Platform.OS === "android") {
       NavigationBar.setStyle?.(dark ? "light" : "dark");
     }
-  }, [dark]);
+    // Set native window background to match the app theme so there's no
+    // dark flash on light theme even when the device is in dark mode.
+    void SystemUI.setBackgroundColorAsync?.(theme.base);
+  }, [dark, theme.base]);
 
   return <StatusBar style={dark ? "light" : "dark"} />;
 }

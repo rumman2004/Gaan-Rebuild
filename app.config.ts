@@ -11,7 +11,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   version: pkg.version,
   orientation: "default",
   icon: "./assets/icon.png",
-  userInterfaceStyle: "automatic",
+  userInterfaceStyle: "light",
   scheme: ["gaan", "bytune"],
   ios: {
     bundleIdentifier: "com.gaan.music",
@@ -56,7 +56,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       "expo-splash-screen",
       {
         image: "./assets/splash-icon.png",
-        backgroundColor: "#000000",
+        backgroundColor: "#FAFAFC",
         resizeMode: "contain",
         imageWidth: 160,
       },

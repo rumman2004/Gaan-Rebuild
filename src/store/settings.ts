@@ -152,7 +152,7 @@ export const useSettings = create<SettingsState>()(
       loudnessLevel: "loud",
       matchLanguage: "",
 
-      theme: "dark",
+      theme: "light",
       dynamicTheme: true,
       dynamicThemeIntensity: "low",
       reduceAnimation: false,
