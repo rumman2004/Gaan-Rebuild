@@ -354,7 +354,10 @@ describe("offline downloads resume & header handling", () => {
     off();
 
     expect(call).toBe(2);
-    expect(mockRetryStream).toHaveBeenCalledWith(TRACK.id);
+    expect(mockResolveStream).toHaveBeenNthCalledWith(1, TRACK.id, false, undefined, false);
+    // Transient socket drop reuses the non-expired fast/cached stream rather than rotating YouTube clients.
+    expect(mockRetryStream).not.toHaveBeenCalled();
+    expect(mockResolveStream).toHaveBeenNthCalledWith(2, TRACK.id, false, undefined, false);
     const doneEvt = events.find((e) => e.type === "done");
     expect(doneEvt).toBeDefined();
     expect(mockVfs.get(doneEvt!.path!)).toEqual(full);
@@ -868,5 +871,92 @@ describe("offline downloads resume & header handling", () => {
     expect(doneEvents).toHaveLength(1);
     expect(mockVfs.get(doneEvents[0]!.path!)).toEqual(full);
     expect(isDownloading(TRACK.id)).toBe(false);
+  });
+
+  test("first download attempt uses fast path & cache and saves non-MP4 webm audio by real mime", async () => {
+    const opusPayload = makeBytes(96, 15);
+    mockResolveStream.mockResolvedValue({
+      url: "https://cdn.example/opus-251",
+      mime: 'audio/webm; codecs="opus"',
+      lufs: -11,
+      headers: { "User-Agent": "IOS-UA" },
+      itag: 251,
+      clen: opusPayload.byteLength,
+    });
+    mockDownloadState.handler = async ({ onProgress }) => {
+      onProgress?.({ bytesWritten: opusPayload.byteLength, totalBytes: opusPayload.byteLength });
+      return opusPayload;
+    };
+
+    const events: DownloadEvent[] = [];
+    const off = addDownloadListener((e) => events.push(e));
+    enqueueDownload(TRACK, undefined, 256);
+
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        if (events.some((e) => e.type === "done" || e.type === "failed")) resolve();
+        else setTimeout(check, 10);
+      };
+      check();
+    });
+    off();
+
+    expect(mockResolveStream).toHaveBeenCalledWith(TRACK.id, false, 256, false);
+    const doneEvt = events.find((e) => e.type === "done");
+    expect(doneEvt?.path).toBe("file:///mock-docs/GAAN-Downloads/Test Artist - Test Song.webm");
+    expect(mockVfs.get(doneEvt!.path!)).toEqual(opusPayload);
+  });
+
+  test("falls back from HLS to direct audio and refreshes stream only after HTTP 403", async () => {
+    jest.useFakeTimers();
+    const m4aPayload = makeBytes(72, 9);
+    mockResolveStream
+      .mockResolvedValueOnce({
+        url: "https://cdn.example/master.m3u8",
+        mime: "application/x-mpegURL",
+        lufs: null,
+        headers: { "User-Agent": "VISIONOS-UA" },
+      })
+      .mockResolvedValueOnce({
+        url: "https://cdn.example/direct-140?expire=9999999999",
+        mime: "audio/mp4",
+        lufs: null,
+        headers: { "User-Agent": "VISIONOS-UA" },
+        itag: 140,
+        clen: m4aPayload.byteLength,
+      })
+      .mockResolvedValueOnce({
+        url: "https://cdn.example/refreshed-140?expire=9999999999",
+        mime: "audio/mp4",
+        lufs: null,
+        headers: { "User-Agent": "IOS-UA" },
+        itag: 140,
+        clen: m4aPayload.byteLength,
+      });
+
+    let call = 0;
+    mockDownloadState.handler = async ({ onProgress }) => {
+      call += 1;
+      if (call === 1) {
+        throw new Error("server returned HTTP 403");
+      }
+      onProgress?.({ bytesWritten: m4aPayload.byteLength, totalBytes: m4aPayload.byteLength });
+      return m4aPayload;
+    };
+
+    const events: DownloadEvent[] = [];
+    const off = addDownloadListener((e) => events.push(e));
+    enqueueDownload(TRACK);
+
+    await jest.advanceTimersByTimeAsync(2_000);
+    off();
+
+    expect(mockResolveStream).toHaveBeenNthCalledWith(1, TRACK.id, false, undefined, false);
+    expect(mockResolveStream).toHaveBeenNthCalledWith(2, TRACK.id, false, undefined, true);
+    expect(mockRetryStream).toHaveBeenCalledWith(TRACK.id);
+    expect(mockResolveStream).toHaveBeenNthCalledWith(3, TRACK.id, true, undefined, false);
+    const doneEvt = events.find((e) => e.type === "done");
+    expect(doneEvt?.path).toBe("file:///mock-docs/GAAN-Downloads/Test Artist - Test Song.m4a");
+    expect(mockVfs.get(doneEvt!.path!)).toEqual(m4aPayload);
   });
 });

@@ -98,11 +98,13 @@ const PIPED_INSTANCES = [
 ];
 
 let preferredClientIdx = 0;
-let retryClientIdx = 0;
+const retryClientIdxByVideo = new Map<string, number>();
 let ytPromise: Promise<any> | null = null;
 let ytSessionReady: any = null;
 let browseYtPromise: Promise<any> | null = null;
 let sessionGeneration = 0;
+let sessionBuildTail: Promise<unknown> = Promise.resolve();
+let sessionInFlight: { generation: number; promise: Promise<any> } | null = null;
 
 /* ------------------------------------------------------------------ */
 /* Market — the device's YTM region (InnerTube `gl`).                  */
@@ -351,16 +353,35 @@ async function createSession(generation: number): Promise<any> {
   return yt;
 }
 
+function serializeSessionBuild<T>(work: () => Promise<T>): Promise<T> {
+  const next = sessionBuildTail.catch(() => undefined).then(work);
+  sessionBuildTail = next;
+  return next;
+}
+
 export function getYT(): Promise<any> {
-  if (!ytPromise) {
-    const generation = sessionGeneration;
-    ytPromise = createSession(generation).catch((err) => {
+  if (ytPromise) return ytPromise;
+  const generation = sessionGeneration;
+  const buildPromise: Promise<any> = serializeSessionBuild(async (): Promise<any> => {
+    if (sessionGeneration !== generation && ytPromise && ytPromise !== buildPromise) {
+      return ytPromise;
+    }
+    return await createSession(generation);
+  }).catch((err) => {
+    if (ytPromise === buildPromise) {
       ytPromise = null;
       ytSessionReady = null;
-      throw err;
+    }
+    throw err;
+  });
+  ytPromise = buildPromise;
+  sessionInFlight = { generation, promise: buildPromise };
+  void buildPromise
+    .catch(() => undefined)
+    .finally(() => {
+      if (sessionInFlight?.promise === buildPromise) sessionInFlight = null;
     });
-  }
-  return ytPromise;
+  return buildPromise;
 }
 
 /** Kick off fast browse + background player session initialization without blocking UI mount. */
@@ -372,7 +393,15 @@ export function warmMusicSession(): void {
   void getBrowseYT().catch(() => undefined);
 }
 
-async function resetSession(): Promise<any> {
+async function resetSession(failedGeneration?: number): Promise<any> {
+  // Share an already in-flight heavy session build across concurrent callers instead of
+  // tearing it down or running two overlapping Innertube/BotGuard initializations.
+  if (sessionInFlight) {
+    return sessionInFlight.promise;
+  }
+  if (failedGeneration !== undefined && sessionGeneration !== failedGeneration && ytPromise) {
+    return ytPromise;
+  }
   invalidatePoToken();
   sessionGeneration += 1;
   browseYtPromise = null;
@@ -387,8 +416,10 @@ export function resetMusicSessionForTests(): void {
   browseYtPromise = null;
   ytPromise = null;
   ytSessionReady = null;
+  sessionInFlight = null;
+  sessionBuildTail = Promise.resolve();
   preferredClientIdx = 0;
-  retryClientIdx = 0;
+  retryClientIdxByVideo.clear();
   resolveCache.clear();
   resolving.clear();
 }
@@ -1315,7 +1346,71 @@ async function fetchTimeout(url: string, init: RequestInit, timeoutMs: number): 
   }
 }
 
-async function probeUrl(url: string, streamHeaders: Record<string, string> = { "User-Agent": UA }): Promise<boolean> {
+interface ProbeResult {
+  ok: boolean;
+  reason?: string;
+}
+
+export interface StreamClientFailure {
+  client: string;
+  reason: string;
+}
+
+export function sanitizeResolutionReason(raw: unknown): string {
+  const msg = raw instanceof Error ? raw.message : String(raw ?? "unknown error");
+  return msg
+    .replace(/https?:\/\/([^/\s?#"')]+)[^\s)"'<>]*/gi, "$1")
+    .replace(/([?&])(key|po|sig|lsig|s|n|expire|token|signature)=[^&\s)]+/gi, "$1$2=[redacted]")
+    .replace(/AIza[0-9A-Za-z_-]{16,}/g, "[redacted-key]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 140) || "unknown error";
+}
+
+function failurePriority(f: StreamClientFailure): number {
+  const r = f.reason.toLowerCase();
+  let score = 0;
+  if (/http\s*403|http\s*429|http\s*5\d\d|status code \d{3}|403|401/.test(r)) score += 60;
+  if (/unplayable|login_required|age_check|unavailable|bot/.test(r)) score += 50;
+  if (/timed out|timeout|network|abort|empty chunk/.test(r)) score += 40;
+  if (/stream rejected|probe/.test(r)) score += 30;
+  if (/no audio format/.test(r)) score += 10;
+  if (f.client === "VISIONOS" || f.client === "IOS" || f.client === "ANDROID_VR") score += 15;
+  return score;
+}
+
+export function summarizeStreamFailures(
+  failures: readonly StreamClientFailure[],
+  pipedReason: string | null
+): { userMessage: string; devSummary: string } {
+  const devParts = failures.map((f) => `${f.client}: ${f.reason}`);
+  if (pipedReason) devParts.push(`Piped: ${pipedReason}`);
+  const devSummary = devParts.join("; ") || "No playable stream available";
+
+  if (!failures.length) {
+    const fallback = pipedReason ? `No YouTube stream available (Piped: ${pipedReason})` : "Could not resolve a playable audio stream";
+    return { userMessage: fallback, devSummary };
+  }
+
+  let best = failures[0];
+  let bestScore = failurePriority(best);
+  for (let i = 1; i < failures.length; i++) {
+    const candidate = failures[i];
+    const score = failurePriority(candidate);
+    if (score > bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  const primary = `${best.client}: ${best.reason}`;
+  const userMessage = pipedReason ? `${primary} (Piped: ${pipedReason})` : primary;
+  return { userMessage, devSummary };
+}
+
+async function probeUrlDetailed(
+  url: string,
+  streamHeaders: Record<string, string> = { "User-Agent": UA }
+): Promise<ProbeResult> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
   try {
@@ -1328,7 +1423,7 @@ async function probeUrl(url: string, streamHeaders: Record<string, string> = { "
     });
     if (res.status !== 206 && res.status !== 200) {
       console.warn(`[GAAN] probe HTTP ${res.status} (body=${Boolean(res.body)})`);
-      return false;
+      return { ok: false, reason: `probe HTTP ${res.status}` };
     }
     if (res.body && typeof res.body.getReader === "function") {
       try {
@@ -1350,55 +1445,73 @@ async function probeUrl(url: string, streamHeaders: Record<string, string> = { "
         if (!ended) await reader.cancel().catch(() => undefined);
         if (!gotBytes) {
           console.warn(`[GAAN] probe empty reader chunk (status=${res.status} done=${String(ended)})`);
-          return false;
+          return { ok: false, reason: `empty chunk (HTTP ${res.status})` };
         }
-        return true;
+        return { ok: true };
       } catch (err) {
-        console.warn("[GAAN] probe reader error:", err instanceof Error ? err.message : err);
-        return false;
+        const msg = sanitizeResolutionReason(err);
+        console.warn("[GAAN] probe reader error:", msg);
+        return { ok: false, reason: `probe reader: ${msg}` };
       }
     }
     try {
       const buf = await res.arrayBuffer();
       if (buf.byteLength === 0) {
         console.warn(`[GAAN] probe empty arrayBuffer (status=${res.status})`);
-        return false;
+        return { ok: false, reason: `empty response (HTTP ${res.status})` };
       }
-      return true;
+      return { ok: true };
     } catch (err) {
-      console.warn("[GAAN] probe arrayBuffer error:", err instanceof Error ? err.message : err);
-      return false;
+      const msg = sanitizeResolutionReason(err);
+      console.warn("[GAAN] probe arrayBuffer error:", msg);
+      return { ok: false, reason: `probe read: ${msg}` };
     }
   } catch (err) {
-    console.warn("[GAAN] probe fetch error:", err instanceof Error ? err.message : err);
-    return false;
+    const msg = sanitizeResolutionReason(err);
+    console.warn("[GAAN] probe fetch error:", msg);
+    return { ok: false, reason: `probe fetch: ${msg}` };
   } finally {
     clearTimeout(timer);
     ctrl.abort();
   }
 }
 
+async function probeUrl(url: string, streamHeaders: Record<string, string> = { "User-Agent": UA }): Promise<boolean> {
+  return (await probeUrlDetailed(url, streamHeaders)).ok;
+}
+
 async function resolveViaPiped(videoId: string): Promise<string> {
   if (!/^[\w-]{6,20}$/.test(videoId)) throw new Error("Invalid video id");
+  const mirrorErrors: string[] = [];
   for (const base of PIPED_INSTANCES) {
+    const host = sanitizeResolutionReason(base);
     try {
       const res = await fetchTimeout(
         `${base}/streams/${videoId}`,
         { headers: { "User-Agent": UA } },
         PIPED_TIMEOUT_MS
       );
-      if (!res.ok) continue;
+      if (!res.ok) {
+        mirrorErrors.push(`${host} HTTP ${res.status}`);
+        continue;
+      }
       const data: any = await res.json();
       const audio: any[] = (data?.audioStreams ?? []).filter((s: any) => typeof s?.url === "string");
-      if (!audio.length) continue;
+      if (!audio.length) {
+        mirrorErrors.push(`${host} no audio`);
+        continue;
+      }
       audio.sort((a, b) => (b?.bitrate ?? 0) - (a?.bitrate ?? 0));
       const pick = audio.find((s) => /mp4|aac/i.test(String(s?.mimeType ?? ""))) ?? audio[0];
-      if (await probeUrl(pick.url)) return pick.url;
-    } catch {
-      /* try next instance */
+      const probe = await probeUrlDetailed(pick.url);
+      if (probe.ok) return pick.url;
+      mirrorErrors.push(`${host} ${probe.reason ?? "unplayable"}`);
+    } catch (err) {
+      mirrorErrors.push(`${host} ${sanitizeResolutionReason(err)}`);
     }
   }
-  throw new Error("No Piped mirror had a playable stream");
+  const detail = mirrorErrors.length ? `No Piped mirror worked (${mirrorErrors[0]})` : "No Piped mirror had a playable stream";
+  throw new Error(detail);
 }
 
 export interface ResolvedStream {
@@ -1467,10 +1580,15 @@ async function tryResolveClient(
   const info = await getBasicInfoWithTransientRetry(yt, videoId, client, poToken);
   const sd: any = info?.streaming_data;
   const audioOnly: any[] = (sd?.adaptive_formats ?? []).filter((f: any) => f?.has_audio && !f?.has_video);
+  const playabilityStatus = String((info as any)?.playability_status?.status ?? "?");
+  const playabilityReason = (info as any)?.playability_status?.reason
+    ? sanitizeResolutionReason((info as any).playability_status.reason)
+    : "";
   console.log(
-    `[GAAN] stream ${client}: playability=${String((info as any)?.playability_status?.status ?? "?")} audio=${audioOnly.length} plainUrl=${audioOnly.filter((f: any) => typeof f.url === "string").length} sig=${audioOnly.filter((f: any) => typeof f.signature_cipher === "string" || typeof f.cipher === "string").length} hls=${sd?.hls_manifest_url ? "y" : "n"}`
+    `[GAAN] stream ${client}: playability=${playabilityStatus} audio=${audioOnly.length} plainUrl=${audioOnly.filter((f: any) => typeof f.url === "string").length} sig=${audioOnly.filter((f: any) => typeof f.signature_cipher === "string" || typeof f.cipher === "string").length} hls=${sd?.hls_manifest_url ? "y" : "n"}`
   );
   const headers = streamHeadersForClient(client);
+  let lastProbeReason = "";
   const picked = await withTimeout(
     pickAudio(info, yt, maxKbps, mp4Only, pin),
     PICK_AUDIO_TIMEOUT_MS,
@@ -1478,7 +1596,8 @@ async function tryResolveClient(
   );
   if (picked) {
     // Validate with open-range streaming + the same User-Agent ExoPlayer will send.
-    if (await probeUrl(picked.url, headers)) {
+    const probe = await probeUrlDetailed(picked.url, headers);
+    if (probe.ok) {
       return {
         url: picked.url,
         mime: picked.mime,
@@ -1488,6 +1607,32 @@ async function tryResolveClient(
         clen: picked.clen,
       };
     }
+    lastProbeReason = probe.reason ?? "";
+
+    // If mp4Only filtered away non-MP4 streams and the MP4 rendition failed probe,
+    // fall back to best available adaptive non-MP4 audio on the same client.
+    if (mp4Only && !pin) {
+      const anyPicked = await withTimeout(
+        pickAudio(info, yt, maxKbps, false, pin),
+        PICK_AUDIO_TIMEOUT_MS,
+        `pickAudio(${client})`
+      );
+      if (anyPicked && anyPicked.url !== picked.url) {
+        const anyProbe = await probeUrlDetailed(anyPicked.url, headers);
+        if (anyProbe.ok) {
+          return {
+            url: anyPicked.url,
+            mime: anyPicked.mime,
+            lufs: anyPicked.lufs,
+            headers,
+            itag: anyPicked.itag,
+            clen: anyPicked.clen,
+          };
+        }
+        lastProbeReason = anyProbe.reason ?? lastProbeReason;
+      }
+    }
+
     if (!mp4Only && typeof sd?.hls_manifest_url === "string" && (await probeUrl(sd.hls_manifest_url, headers))) {
       return {
         url: sd.hls_manifest_url,
@@ -1496,7 +1641,7 @@ async function tryResolveClient(
         headers,
       };
     }
-    throw new Error(`stream rejected for client ${client}`);
+    throw new Error(lastProbeReason ? `stream rejected (${lastProbeReason}) for client ${client}` : `stream rejected for client ${client}`);
   }
   if (!mp4Only && typeof sd?.hls_manifest_url === "string" && (await probeUrl(sd.hls_manifest_url, headers))) {
     return {
@@ -1505,6 +1650,9 @@ async function tryResolveClient(
       lufs: null,
       headers,
     };
+  }
+  if (playabilityStatus !== "?" && playabilityStatus !== "OK") {
+    throw new Error(playabilityReason ? `${playabilityStatus}: ${playabilityReason}` : `playability ${playabilityStatus}`);
   }
   throw new Error(`no audio format for client ${client}`);
 }
@@ -1524,7 +1672,7 @@ export function resolveStream(
   }
   const pin = resolveCache.get(key)?.value;
   const run = (async (): Promise<ResolvedStream> => {
-    let lastErr: unknown = null;
+    const failures: StreamClientFailure[] = [];
 
     // Cold-start fast path: while PO token / base.js are still initializing in the
     // background, try plain-URL clients sequentially on the fast browse session so the
@@ -1532,7 +1680,7 @@ export function resolveStream(
     if (!refresh && !ytSessionReady) {
       try {
         const fastYt = await getBrowseYT();
-        const cachedPo = getCachedPoToken();
+        const cachedPo = typeof getCachedPoToken === "function" ? getCachedPoToken() : undefined;
         const preferred = STREAM_CLIENTS[preferredClientIdx];
         const startOffset = PLAIN_FAST_CLIENTS.includes(preferred as (typeof PLAIN_FAST_CLIENTS)[number])
           ? PLAIN_FAST_CLIENTS.indexOf(preferred as (typeof PLAIN_FAST_CLIENTS)[number])
@@ -1544,31 +1692,30 @@ export function resolveStream(
             const streamIdx = STREAM_CLIENTS.indexOf(client);
             if (streamIdx >= 0) {
               preferredClientIdx = streamIdx;
-              retryClientIdx = streamIdx;
             }
             const ts = Date.now();
             resolveCache.set(key, { value, ts, expiresAt: ts + streamTtlMs(value.url, ts) });
             evictOldest(resolveCache, RESOLVE_CACHE_MAX);
             return value;
           } catch (err) {
-            lastErr = err;
-            console.warn(
-              `[GAAN] fast stream ${client} failed:`,
-              err instanceof Error ? err.message : err
-            );
+            const reason = sanitizeResolutionReason(err);
+            failures.push({ client, reason });
+            console.warn(`[GAAN] fast stream ${client} failed:`, reason);
           }
         }
       } catch (err) {
-        lastErr = err;
+        const reason = sanitizeResolutionReason(err);
+        failures.push({ client: "BROWSE", reason });
       }
     }
 
     let clientDeadline = 0;
-    const baseClientIdx = refresh ? retryClientIdx : preferredClientIdx;
+    const baseClientIdx = refresh ? (retryClientIdxByVideo.get(videoId) ?? preferredClientIdx) : preferredClientIdx;
 
     // Two rounds: the second one runs on a freshly built session (new PO token).
     for (let round = 0; round < 2; round++) {
       if (round > 0 && clientDeadline > 0 && Date.now() >= clientDeadline) break;
+      const genBefore = sessionGeneration;
       const yt = await getYT();
       if (clientDeadline === 0) clientDeadline = Date.now() + RESOLVE_BUDGET_MS;
       const poToken: string | undefined = (yt as any).__poToken;
@@ -1580,28 +1727,25 @@ export function resolveStream(
         try {
           const value = await tryResolveClient(yt, videoId, client, poToken, maxKbps, mp4Only, pin);
           if (!refresh) preferredClientIdx = idx;
-          retryClientIdx = idx;
+          retryClientIdxByVideo.set(videoId, idx);
           const ts = Date.now();
           resolveCache.set(key, { value, ts, expiresAt: ts + streamTtlMs(value.url, ts) });
           evictOldest(resolveCache, RESOLVE_CACHE_MAX);
           return value;
         } catch (err) {
-          lastErr = err;
-          console.warn(
-            `[GAAN] stream ${client} failed:`,
-            err instanceof Error ? err.message : err
-          );
+          const reason = sanitizeResolutionReason(err);
+          failures.push({ client, reason });
+          console.warn(`[GAAN] stream ${client} failed:`, reason);
         }
       }
       if (round === 0 && Date.now() < clientDeadline) {
-        console.warn(
-          "[GAAN] all clients failed, rebuilding session with a fresh PO token:",
-          lastErr instanceof Error ? lastErr.message : lastErr
-        );
-        await resetSession();
+        const tailErr = failures[failures.length - 1]?.reason ?? "unknown";
+        console.warn("[GAAN] all clients failed, rebuilding session with a fresh PO token:", tailErr);
+        await resetSession(genBefore);
       }
     }
 
+    let pipedReason: string | null = null;
     try {
       const url = await resolveViaPiped(videoId);
       // Piped mirrors don't report loudness; the renderer keeps its fallback.
@@ -1611,11 +1755,12 @@ export function resolveStream(
       evictOldest(resolveCache, RESOLVE_CACHE_MAX);
       return value;
     } catch (err) {
-      lastErr = err;
+      pipedReason = sanitizeResolutionReason(err);
     }
 
-    const reason = lastErr instanceof Error ? lastErr.message : "Could not resolve a playable audio stream";
-    throw new Error(`Stream resolution failed: ${reason}`);
+    const { userMessage, devSummary } = summarizeStreamFailures(failures, pipedReason);
+    console.warn(`[GAAN] resolveStream(${videoId}) failed: ${devSummary}`);
+    throw new Error(`Stream resolution failed: ${userMessage}`);
   })();
   resolving.set(key, run);
   // Drop the in-flight entry once settled; the side chain swallows the
@@ -1630,10 +1775,12 @@ export function resolveStream(
 }
 
 /**
- * A fresh load after a playback error: forget this song's renditions (it may
- * take the best one again) and start from the next client.
+ * A fresh load after a playback/download 403 or expiry: forget this song's renditions
+ * and rotate only this track's retry client index (never degrading concurrent songs).
  */
 export function retryStream(videoId: string): void {
   for (const key of [...resolveCache.keys()]) if (key.startsWith(`${videoId}|`)) resolveCache.delete(key);
-  retryClientIdx = (retryClientIdx + 1) % STREAM_CLIENTS.length;
+  const current = retryClientIdxByVideo.get(videoId) ?? preferredClientIdx;
+  retryClientIdxByVideo.set(videoId, (current + 1) % STREAM_CLIENTS.length);
+  evictOldest(retryClientIdxByVideo, 100);
 }

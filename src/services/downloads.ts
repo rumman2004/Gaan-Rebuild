@@ -7,6 +7,7 @@ import { Directory, DownloadTask, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import type { Track } from "../types";
 import { upgradeThumb } from "../utils/artwork";
+import { streamTtlMs } from "../utils/audioFormat";
 import { tagM4a, type M4aTags } from "../utils/m4aTags";
 import { resolveStream, retryStream, type ResolvedStream } from "./musicService";
 
@@ -260,6 +261,45 @@ function sameRendition(a: ResolvedStream, b: ResolvedStream): boolean {
   return true;
 }
 
+const STREAM_AUTH_EXPIRY_RE = /\b(401|403|410)\b|expired|rejected|ended empty|empty response body|source error/i;
+
+function isStreamAuthOrExpiry(err: unknown, url: string): boolean {
+  if (streamTtlMs(url, Date.now()) <= 0) return true;
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return STREAM_AUTH_EXPIRY_RE.test(msg);
+}
+
+function isHlsStream(stream: ResolvedStream): boolean {
+  return /mpegurl|m3u8/i.test(stream.mime) || /\.m3u8(?:$|\?)/i.test(stream.url);
+}
+
+function extAndMimeForStream(rawMime: string): { ext: string; mime: string } {
+  const m = rawMime.toLowerCase();
+  if (m.includes("webm") || m.includes("opus")) return { ext: ".webm", mime: "audio/webm" };
+  if (m.includes("ogg")) return { ext: ".ogg", mime: "audio/ogg" };
+  if (m.includes("mpeg") || m.includes("mp3")) return { ext: ".mp3", mime: "audio/mpeg" };
+  if (m.includes("flac")) return { ext: ".flac", mime: "audio/flac" };
+  return { ext: ".m4a", mime: "audio/mp4" };
+}
+
+async function resolveDownloadStream(
+  trackId: string,
+  refresh: boolean,
+  maxKbps?: number,
+  signal?: AbortSignal
+): Promise<ResolvedStream> {
+  const first = await (signal
+    ? abortable(resolveStream(trackId, refresh, maxKbps, false), signal)
+    : resolveStream(trackId, refresh, maxKbps, false));
+  if (!isHlsStream(first)) return first;
+  // Single-file range downloader cannot ingest an HLS playlist; request a direct progressive/adaptive audio rendition.
+  const direct = await (signal
+    ? abortable(resolveStream(trackId, refresh, maxKbps, true), signal)
+    : resolveStream(trackId, refresh, maxKbps, true));
+  if (isHlsStream(direct)) throw new Error("Only HLS playlist is available for this track");
+  return direct;
+}
+
 async function moveOrWrite(src: File, dest: File, overwrite = false): Promise<void> {
   try {
     await src.move(dest, overwrite ? { overwrite: true } : undefined);
@@ -405,7 +445,7 @@ async function runDownload(
     if (!targetDir.exists) targetDir.create({ intermediates: true, idempotent: true });
     checkCancelled();
 
-    let stream = await abortable(resolveStream(track.id, true, maxKbps, true), ctrl.signal);
+    let stream = await resolveDownloadStream(track.id, false, maxKbps, ctrl.signal);
     checkCancelled();
 
     const stamp = Date.now();
@@ -527,8 +567,9 @@ async function runDownload(
         checkCancelled();
         if (attempt >= ATTEMPTS) throw err;
         await abortable(new Promise((r) => setTimeout(r, attempt * 1500)), ctrl.signal);
-        retryStream(track.id);
-        const next = await abortable(resolveStream(track.id, true, maxKbps, true), ctrl.signal);
+        const needsRefresh = isStreamAuthOrExpiry(err, stream.url);
+        if (needsRefresh) retryStream(track.id);
+        const next = await resolveDownloadStream(track.id, needsRefresh, maxKbps, ctrl.signal);
         if (!sameRendition(next, stream)) {
           if (part.exists) part.delete();
           from = 0;
@@ -552,7 +593,7 @@ async function runDownload(
       throw new Error("download ended early");
     }
 
-    const ext = /webm|opus/i.test(stream.mime) ? ".webm" : ".m4a";
+    const { ext, mime: fileMime } = extAndMimeForStream(stream.mime);
     let staged: File = part;
     if (ext === ".m4a") {
       try {
@@ -631,7 +672,7 @@ async function runDownload(
     if (exportCompat) {
       void Sharing.isAvailableAsync()
         .then((ok) => {
-          if (ok) void Sharing.shareAsync(dest.uri, { mimeType: ext === ".m4a" ? "audio/mp4" : "audio/webm" });
+          if (ok) void Sharing.shareAsync(dest.uri, { mimeType: fileMime });
         })
         .catch(() => undefined);
     }
