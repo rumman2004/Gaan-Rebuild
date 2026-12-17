@@ -34,6 +34,8 @@ const mockDirs = new Set<string>(["file:///mock-docs/", "file:///mock-cache/", "
 const mockDownloadState: { handler: MockDownloadHandler | null } = { handler: null };
 const mockRecordedRequests: { url: string; headers?: Record<string, string> }[] = [];
 
+const mockFileHooks: { onWrite?: (uri: string, data: Uint8Array) => Uint8Array } = {};
+
 jest.mock("expo-file-system", () => {
   function joinUri(base: string, ...parts: string[]): string {
     let out = base.endsWith("/") ? base.slice(0, -1) : base;
@@ -82,10 +84,11 @@ jest.mock("expo-file-system", () => {
       return data ? data.byteLength : null;
     }
     async write(content: string | Uint8Array, options?: { append?: boolean }): Promise<void> {
-      const next =
+      const raw =
         typeof content === "string"
           ? new TextEncoder().encode(content)
           : new Uint8Array(content);
+      const next = mockFileHooks.onWrite ? mockFileHooks.onWrite(this.uri, raw) : raw;
       if (options?.append && mockVfs.has(this.uri)) {
         const prev = mockVfs.get(this.uri)!;
         const merged = new Uint8Array(prev.byteLength + next.byteLength);
@@ -205,10 +208,38 @@ function makeBytes(length: number, fillOffset = 0): Uint8Array {
   return out;
 }
 
+function makeMinimalMp4(payloadSize = 64): Uint8Array {
+  const ftyp = new Uint8Array([
+    0x00, 0x00, 0x00, 0x14, // size 20
+    0x66, 0x74, 0x79, 0x70, // ftyp
+    0x4d, 0x34, 0x41, 0x20, // M4A
+    0x00, 0x00, 0x00, 0x00,
+    0x4d, 0x34, 0x41, 0x20,
+  ]);
+  const moov = new Uint8Array([
+    0x00, 0x00, 0x00, 0x08, // size 8
+    0x6d, 0x6f, 0x6f, 0x76, // moov
+  ]);
+  const mdatLen = 8 + payloadSize;
+  const mdat = new Uint8Array(mdatLen);
+  mdat[0] = (mdatLen >>> 24) & 0xff;
+  mdat[1] = (mdatLen >>> 16) & 0xff;
+  mdat[2] = (mdatLen >>> 8) & 0xff;
+  mdat[3] = mdatLen & 0xff;
+  mdat.set([0x6d, 0x64, 0x61, 0x74], 4); // mdat
+  for (let i = 8; i < mdatLen; i++) mdat[i] = i & 0xff;
+  const out = new Uint8Array(ftyp.length + moov.length + mdat.length);
+  out.set(ftyp, 0);
+  out.set(moov, ftyp.length);
+  out.set(mdat, ftyp.length + moov.length);
+  return out;
+}
+
 describe("offline downloads resume & header handling", () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     mockVfs.clear();
+    mockFileHooks.onWrite = undefined;
     mockDirs.clear();
     mockDirs.add("file:///mock-docs/");
     mockDirs.add("file:///mock-cache/");
@@ -585,6 +616,94 @@ describe("offline downloads resume & header handling", () => {
 
     const queuedBadge = await render(React.createElement(DownloadBadge, { id: "queued-id" }));
     expect(JSON.stringify(queuedBadge.toJSON())).toContain("ActivityIndicator");
+  });
+
+  // --- Regression tests for Item 1: final size check after tagging ---
+
+  test("completes exactly once when M4A tagging enlarges the file past raw clen", async () => {
+    const rawMp4 = makeMinimalMp4(64);
+    mockResolveStream.mockResolvedValue({
+      url: "https://cdn.example/tagged-m4a",
+      mime: "audio/mp4",
+      lufs: -14,
+      headers: { "User-Agent": "VISIONOS-UA" },
+      itag: 140,
+      clen: rawMp4.byteLength,
+    });
+    mockDownloadState.handler = async ({ onProgress }) => {
+      onProgress?.({ bytesWritten: rawMp4.byteLength, totalBytes: rawMp4.byteLength });
+      return rawMp4;
+    };
+
+    const events: DownloadEvent[] = [];
+    const off = addDownloadListener((e) => events.push(e));
+    enqueueDownload(TRACK);
+
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        if (events.some((e) => e.type === "done" || e.type === "failed")) resolve();
+        else setTimeout(check, 10);
+      };
+      check();
+    });
+    off();
+
+    expect(events.filter((e) => e.type === "done")).toHaveLength(1);
+    expect(events.some((e) => e.type === "failed")).toBe(false);
+    const doneEvt = events.find((e) => e.type === "done")!;
+    const finalBytes = mockVfs.get(doneEvt.path!)!;
+    expect(finalBytes).toBeDefined();
+    expect(finalBytes.byteLength).toBeGreaterThan(rawMp4.byteLength);
+    expect(doneEvt.downloaded).toBe(finalBytes.byteLength);
+    const cacheLeftovers = [...mockVfs.keys()].filter((k) => k.startsWith("file:///mock-cache/"));
+    expect(cacheLeftovers).toEqual([]);
+  });
+
+  test("fails when finalized destination file is truncated without deleting finished file or raw part", async () => {
+    const rawMp4 = makeMinimalMp4(64);
+    mockResolveStream.mockResolvedValue({
+      url: "https://cdn.example/truncated-dest",
+      mime: "audio/mp4",
+      lufs: null,
+      headers: { "User-Agent": "VISIONOS-UA" },
+      itag: 140,
+      clen: rawMp4.byteLength,
+    });
+    mockDownloadState.handler = async ({ destUri, onProgress }) => {
+      mockVfs.set(destUri, rawMp4);
+      onProgress?.({ bytesWritten: rawMp4.byteLength, totalBytes: rawMp4.byteLength });
+      return rawMp4;
+    };
+    mockFileHooks.onWrite = (uri, data) => {
+      if (uri.startsWith("file:///mock-docs/GAAN-Downloads/")) {
+        return data.slice(0, 12);
+      }
+      return data;
+    };
+
+    const events: DownloadEvent[] = [];
+    const off = addDownloadListener((e) => events.push(e));
+    enqueueDownload(TRACK);
+
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        if (events.some((e) => e.type === "done" || e.type === "failed")) resolve();
+        else setTimeout(check, 10);
+      };
+      check();
+    });
+    off();
+
+    expect(events.filter((e) => e.type === "failed")).toHaveLength(1);
+    expect(events.some((e) => e.type === "done")).toBe(false);
+    expect(events.find((e) => e.type === "failed")?.reason).toMatch(/truncated/i);
+
+    const destBytes = mockVfs.get("file:///mock-docs/GAAN-Downloads/Test Artist - Test Song.m4a");
+    expect(destBytes?.byteLength).toBe(12);
+
+    const rawPart = [...mockVfs.entries()].find(([k]) => k.startsWith("file:///mock-cache/.GAAN-vid-dl-1-") && k.endsWith(".part"));
+    expect(rawPart).toBeDefined();
+    expect(rawPart![1].byteLength).toBe(rawMp4.byteLength);
   });
 
   // --- Bug 1 regression tests ---

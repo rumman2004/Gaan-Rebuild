@@ -270,6 +270,20 @@ async function moveOrWrite(src: File, dest: File, overwrite = false): Promise<vo
   }
 }
 
+async function copyOrWrite(src: File, dest: File): Promise<void> {
+  try {
+    const maybeCopy = (src as { copy?: (d: File) => Promise<void> }).copy;
+    if (typeof maybeCopy === "function") {
+      await maybeCopy.call(src, dest);
+      return;
+    }
+  } catch {
+    /* fall through to byte copy */
+  }
+  const data = await src.bytes();
+  await dest.write(data);
+}
+
 async function downloadSegment(
   trackId: string,
   stream: ResolvedStream,
@@ -528,7 +542,18 @@ async function runDownload(
     }
     checkCancelled();
 
+    // Verify completeness on the raw untagged part file before tagging.
+    const rawSize = part.exists ? (part.size ?? 0) : 0;
+    const rawExpected = stream.clen || observedTotal;
+    if (rawSize <= 0) {
+      throw new Error("download ended empty");
+    }
+    if (rawExpected > 0 && rawSize < rawExpected) {
+      throw new Error("download ended early");
+    }
+
     const ext = /webm|opus/i.test(stream.mime) ? ".webm" : ".m4a";
+    let staged: File = part;
     if (ext === ".m4a") {
       try {
         const rawBytes = await part.bytes();
@@ -539,13 +564,17 @@ async function runDownload(
           album: track.album || undefined,
           cover,
         });
-        tagFile = new File(Paths.cache, `.GAAN-${track.id}-${stamp}.tag`);
-        if (tagFile.exists) tagFile.delete();
-        await tagFile.write(tagged);
-        if (tagFile.exists && (tagFile.size ?? 0) > 0) {
-          await moveOrWrite(tagFile, part, true);
+        if (tagged.byteLength >= rawSize) {
+          tagFile = new File(Paths.cache, `.GAAN-${track.id}-${stamp}.tag`);
+          if (tagFile.exists) tagFile.delete();
+          await tagFile.write(tagged);
+          if (tagFile.exists && (tagFile.size ?? 0) >= rawSize) {
+            staged = tagFile;
+          } else {
+            if (tagFile.exists) tagFile.delete();
+            tagFile = null;
+          }
         }
-        tagFile = null;
       } catch {
         if (tagFile?.exists) {
           try {
@@ -555,28 +584,49 @@ async function runDownload(
           }
         }
         tagFile = null;
-        /* keep untagged file if container doesn't support iTunes ilst */
+        staged = part;
+        /* keep untagged raw part file if container doesn't support iTunes ilst */
       }
       checkCancelled();
     }
 
-    // Atomic finalize with size verification.
+    // Atomic finalize: preserve raw `part` until the final destination is verified.
     const dest = claimDestFile(targetDir, `${sanitizeFilename(`${track.artist} - ${track.title}`)}${ext}`);
-    state.set(track.id, { phase: "finalizing", downloaded: part.exists ? (part.size ?? 0) : 0, total: observedTotal });
-    emit({ type: "progress", id: track.id, downloaded: part.exists ? (part.size ?? 0) : 0, total: observedTotal });
-    await moveOrWrite(part, dest);
-    part = null;
-
-    // Verify final file size matches expected.
-    if (dest.exists) {
-      const finalSize = dest.size ?? 0;
-      if (observedTotal > 0 && finalSize !== observedTotal) {
-        await dest.delete();
-        throw new Error("final size mismatch");
-      }
+    const stagedSize = staged.exists ? (staged.size ?? 0) : 0;
+    state.set(track.id, { phase: "finalizing", downloaded: stagedSize || rawSize, total: Math.max(observedTotal, stagedSize) });
+    emit({ type: "progress", id: track.id, downloaded: stagedSize || rawSize, total: Math.max(observedTotal, stagedSize) });
+    if (staged === part) {
+      await copyOrWrite(part, dest);
     } else {
+      await copyOrWrite(staged, dest);
+      if (staged.exists) {
+        try {
+          staged.delete();
+        } catch {
+          /* ignore */
+        }
+      }
+      if (staged === tagFile) tagFile = null;
+    }
+
+    // Verify destination exists, is non-empty, and is at least as large as the raw part file.
+    // Never delete a finished file because of a size comparison; preserve raw `part` on finalize failure.
+    if (!dest.exists) {
       throw new Error("finalize failed: destination missing");
     }
+    const finalSize = dest.size ?? 0;
+    if (finalSize <= 0 || finalSize < rawSize) {
+      throw new Error(`finalize failed: destination truncated (${finalSize} < ${rawSize})`);
+    }
+
+    if (part.exists) {
+      try {
+        part.delete();
+      } catch {
+        /* ignore */
+      }
+    }
+    part = null;
 
     if (exportCompat) {
       void Sharing.isAvailableAsync()
@@ -587,7 +637,7 @@ async function runDownload(
     }
 
     state.set(track.id, { phase: "completed", path: dest.uri });
-    emit({ type: "done", id: track.id, path: dest.uri });
+    emit({ type: "done", id: track.id, path: dest.uri, downloaded: finalSize, total: finalSize });
     clearResumeData(track.id);
   } catch (err) {
     // Keep the part file on failure so the download can be resumed later.
