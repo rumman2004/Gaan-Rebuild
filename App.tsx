@@ -20,7 +20,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Platform, StyleSheet, Text, View } from "react-native";
+import { AppState, Platform, StyleSheet, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as SplashScreen from "expo-splash-screen";
@@ -47,6 +47,7 @@ import { SpotifyLoginWebView } from "./src/components/SpotifyLoginWebView";
 
 import { useSession, watchSession } from "./src/store/session";
 import { useHardwareKeyboard } from "./src/hooks/useHardwareKeyboard";
+import { onAppStateChange } from "./src/services/intro";
 
 /* services */
 import { initializeOwner } from "./src/services/storage";
@@ -306,6 +307,15 @@ function Inner() {
 /* ─── root ───────────────────────────────────────────────────────────────── */
 
 export default function App() {
+  const appState = AppState.currentState;
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (next) => {
+      onAppStateChange(next);
+    });
+    return () => sub.remove();
+  }, []);
+
   return (
     <GestureHandlerRootView style={styles.fill}>
       <SafeAreaProvider>

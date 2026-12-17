@@ -3,12 +3,13 @@
  * Plays intro-chime.wav asynchronously over the native bridge unless reduceAnimation is enabled.
  */
 import React, { useEffect, useRef, useState } from "react";
-import { Animated, Easing, StyleSheet, View } from "react-native";
+import { Animated, Easing, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Asset } from "expo-asset";
 import { playIntroSoundAsset } from "../services/audioBridge";
 import { useSettings } from "../store/settings";
 import { useTheme } from "../theme";
 import { BrandLogo, BrandWordmark } from "./BrandMark";
+import { shouldPlayIntro, markIntroShown } from "../services/intro";
 
 export function StartupIntro({ onDone }: { onDone?: () => void }) {
   const theme = useTheme();
@@ -25,6 +26,13 @@ export function StartupIntro({ onDone }: { onDone?: () => void }) {
   const ringOpacity = useRef(new Animated.Value(0.6)).current;
 
   useEffect(() => {
+    // If the intro should not play (warm start, already shown), skip immediately.
+    if (!shouldPlayIntro()) {
+      setVisible(false);
+      onDoneRef.current?.();
+      return;
+    }
+
     let cancelled = false;
     let entrance: Animated.CompositeAnimation | null = null;
     let exit: Animated.CompositeAnimation | null = null;
@@ -32,6 +40,7 @@ export function StartupIntro({ onDone }: { onDone?: () => void }) {
 
     if (reduceMotion) {
       timer = setTimeout(() => {
+        markIntroShown();
         setVisible(false);
         onDoneRef.current?.();
       }, 120);
@@ -61,6 +70,7 @@ export function StartupIntro({ onDone }: { onDone?: () => void }) {
     entrance.start();
 
     timer = setTimeout(() => {
+      markIntroShown();
       setFading(true);
       exit = Animated.timing(opacity, {
         toValue: 0,
@@ -110,6 +120,17 @@ export function StartupIntro({ onDone }: { onDone?: () => void }) {
           <BrandWordmark height={35} />
         </Animated.View>
       </View>
+      <TouchableOpacity
+        accessibilityLabel="Skip intro"
+        onPress={() => {
+          markIntroShown();
+          setVisible(false);
+          onDoneRef.current?.();
+        }}
+        style={styles.skip}
+      >
+        <Text style={styles.skipText}>Skip</Text>
+      </TouchableOpacity>
     </Animated.View>
   );
 }
@@ -134,5 +155,18 @@ const styles = StyleSheet.create({
   lockup: {
     alignItems: "center",
     gap: 16,
+  },
+  skip: {
+    position: "absolute",
+    bottom: 48,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: "rgba(0, 0, 0, 0.35)",
+  },
+  skipText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "600",
   },
 });
