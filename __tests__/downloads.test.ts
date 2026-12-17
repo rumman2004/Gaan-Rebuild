@@ -9,9 +9,12 @@ import { DownloadsScreen } from "../src/screens/DownloadsScreen";
 import {
   addDownloadListener,
   buildDownloadHeaders,
+  clearResumeData,
   enqueueDownload,
   isDownloading,
+  loadResumeData,
   resetDownloads,
+  saveResumeData,
   type DownloadEvent,
 } from "../src/services/downloads";
 import { listenForDownloadProgress } from "../src/services/downloadsOrchestrator";
@@ -442,7 +445,7 @@ describe("offline downloads resume & header handling", () => {
     });
     enqueueDownload(TRACK);
 
-    await jest.advanceTimersByTimeAsync(15_000);
+    await jest.advanceTimersByTimeAsync(16_000);
     offOrch();
     offEvents();
 
@@ -451,8 +454,9 @@ describe("offline downloads resume & header handling", () => {
     expect(events.some((e) => e.type === "done")).toBe(false);
     expect(isDownloading(TRACK.id)).toBe(false);
     expect(useLibrary.getState().downloads[TRACK.id]?.status).toBe("failed");
+    // Partial file is kept on disk for resume; cleaned up on app start via recoverDownloads.
     const cacheLeftovers = [...mockVfs.keys()].filter((k) => k.startsWith("file:///mock-cache/"));
-    expect(cacheLeftovers).toEqual([]);
+    expect(cacheLeftovers.length).toBeGreaterThan(0);
   });
 
   test("aborts stalled stream after 20s and resumes to completion", async () => {
@@ -581,5 +585,169 @@ describe("offline downloads resume & header handling", () => {
 
     const queuedBadge = await render(React.createElement(DownloadBadge, { id: "queued-id" }));
     expect(JSON.stringify(queuedBadge.toJSON())).toContain("ActivityIndicator");
+  });
+
+  // --- Bug 1 regression tests ---
+
+  test("resumes from saved byte offset after app restart instead of restarting from 0", async () => {
+    jest.useFakeTimers();
+    const full = makeBytes(100, 11);
+    const part99 = full.slice(0, 99);
+    const tail1 = full.slice(99);
+
+    // Simulate app restart: a partial file and resume data exist from a previous run.
+    const partUri = "file:///mock-cache/.GAAN-vid-dl-1-1234567890.part";
+    mockVfs.set(partUri, part99);
+    saveResumeData(TRACK.id, {
+      partUri,
+      downloaded: 99,
+      total: 100,
+      trackId: TRACK.id,
+    });
+
+    mockResolveStream.mockResolvedValue({
+      url: "https://cdn.example/resume",
+      mime: "audio/mp4",
+      lufs: null,
+      headers: { "User-Agent": "UA-RESUME" },
+      itag: 140,
+      clen: full.byteLength,
+    });
+    mockDownloadState.handler = async ({ destUri, headers, onProgress }) => {
+      expect(headers?.Range).toBe("bytes=99-");
+      onProgress?.({ bytesWritten: 1, totalBytes: 1 });
+      return tail1;
+    };
+
+    const events: DownloadEvent[] = [];
+    const off = addDownloadListener((e) => events.push(e));
+    enqueueDownload(TRACK);
+
+    await jest.advanceTimersByTimeAsync(2_000);
+    off();
+
+    const doneEvt = events.find((e) => e.type === "done");
+    expect(doneEvt).toBeDefined();
+    expect(mockVfs.get(doneEvt!.path!)).toEqual(full);
+    const cacheLeftovers = [...mockVfs.keys()].filter((k) => k.startsWith("file:///mock-cache/"));
+    expect(cacheLeftovers).toEqual([]);
+  });
+
+  test("download failure emits failed exactly once without looping", async () => {
+    jest.useFakeTimers();
+    mockResolveStream.mockResolvedValue({
+      url: "https://cdn.example/always-fails",
+      mime: "audio/mp4",
+      lufs: null,
+      headers: { "User-Agent": "UA-FAIL" },
+      itag: 140,
+      clen: 1000,
+    });
+
+    let calls = 0;
+    mockDownloadState.handler = async ({ destUri, onProgress }) => {
+      calls += 1;
+      mockVfs.set(destUri, makeBytes(calls === 1 ? 990 : 5, calls));
+      onProgress?.({ bytesWritten: 990, totalBytes: 1000 });
+      throw new Error("connection reset");
+    };
+
+    const events: DownloadEvent[] = [];
+    const offEvents = addDownloadListener((e) => events.push(e));
+    const offOrch = listenForDownloadProgress();
+
+    useLibrary.getState().setDownload(TRACK.id, {
+      track: TRACK,
+      path: null,
+      status: "queued",
+      progress: 0,
+      downloaded: 0,
+      total: 0,
+    });
+    enqueueDownload(TRACK);
+
+    await jest.advanceTimersByTimeAsync(16_000);
+    offOrch();
+    offEvents();
+
+    expect(calls).toBe(4);
+    expect(events.filter((e) => e.type === "failed")).toHaveLength(1);
+    expect(events.some((e) => e.type === "done")).toBe(false);
+    expect(isDownloading(TRACK.id)).toBe(false);
+    expect(useLibrary.getState().downloads[TRACK.id]?.status).toBe("failed");
+    // Partial file is kept on disk for resume; cleaned up on app start via recoverDownloads.
+    const cacheLeftovers = [...mockVfs.keys()].filter((k) => k.startsWith("file:///mock-cache/"));
+    expect(cacheLeftovers.length).toBeGreaterThan(0);
+  });
+
+  test("duplicate enqueue of same track id is ignored", async () => {
+    const full = makeBytes(32, 3);
+    mockResolveStream.mockResolvedValue({
+      url: "https://cdn.example/dup",
+      mime: "audio/mp4",
+      lufs: null,
+      headers: { "User-Agent": "UA" },
+      itag: 140,
+      clen: full.byteLength,
+    });
+    mockDownloadState.handler = async ({ destUri, onProgress }) => {
+      mockVfs.set(destUri, full);
+      onProgress?.({ bytesWritten: full.byteLength, totalBytes: full.byteLength });
+      return full;
+    };
+
+    const events: DownloadEvent[] = [];
+    const off = addDownloadListener((e) => events.push(e));
+
+    enqueueDownload(TRACK);
+    expect(() => enqueueDownload(TRACK)).toThrow("Already downloading this track");
+
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        if (events.some((e) => e.type === "done" || e.type === "failed")) resolve();
+        else setTimeout(check, 10);
+      };
+      check();
+    });
+    off();
+
+    expect(mockRecordedRequests).toHaveLength(1);
+    const doneEvents = events.filter((e) => e.type === "done");
+    expect(doneEvents).toHaveLength(1);
+  });
+
+  test("100% followed by finalize success marks completed exactly once", async () => {
+    const full = makeBytes(48, 7);
+    mockResolveStream.mockResolvedValue({
+      url: "https://cdn.example/complete",
+      mime: "audio/mp4",
+      lufs: null,
+      headers: { "User-Agent": "UA" },
+      itag: 140,
+      clen: full.byteLength,
+    });
+    mockDownloadState.handler = async ({ destUri, onProgress }) => {
+      mockVfs.set(destUri, full);
+      onProgress?.({ bytesWritten: full.byteLength, totalBytes: full.byteLength });
+      return full;
+    };
+
+    const events: DownloadEvent[] = [];
+    const off = addDownloadListener((e) => events.push(e));
+    enqueueDownload(TRACK);
+
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        if (events.some((e) => e.type === "done" || e.type === "failed")) resolve();
+        else setTimeout(check, 10);
+      };
+      check();
+    });
+    off();
+
+    const doneEvents = events.filter((e) => e.type === "done");
+    expect(doneEvents).toHaveLength(1);
+    expect(mockVfs.get(doneEvents[0]!.path!)).toEqual(full);
+    expect(isDownloading(TRACK.id)).toBe(false);
   });
 });

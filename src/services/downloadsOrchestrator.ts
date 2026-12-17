@@ -3,6 +3,7 @@
  * Connects useLibrary.downloads registry to services/downloads.ts + progress coalescing.
  */
 import * as Sharing from "expo-sharing";
+import { File } from "expo-file-system";
 import { useLibrary, type DownloadItem } from "../store/library";
 import { useSettings, type DownloadQuality } from "../store/settings";
 import { useUI } from "../store/ui";
@@ -33,6 +34,22 @@ export async function startDownload(track: Track, dirOverride?: string): Promise
     return;
   }
 
+  // If the download service already has this track as completed, sync the
+  // library store without re-downloading (idempotent across app restart).
+  const svcSnapshot = dlSvc.queueSnapshot();
+  const svcRow = svcSnapshot.find((r) => r.id === track.id);
+  if (svcRow?.phase === "completed") {
+    lib.setDownload(track.id, {
+      track,
+      path: existing?.path ?? null,
+      status: "done",
+      progress: 1,
+      downloaded: svcRow.downloaded ?? 0,
+      total: svcRow.total ?? 0,
+    });
+    return;
+  }
+
   lib.setDownload(track.id, {
     track,
     path: existing?.path ?? null,
@@ -49,6 +66,27 @@ export async function startDownload(track: Track, dirOverride?: string): Promise
   } catch (err) {
     useLibrary.getState().patchDownload(track.id, { status: "failed", progress: 0 });
     useUI.getState().toast(`Download failed: ${err instanceof Error ? err.message : "unknown error"}`, "error");
+  }
+}
+
+/**
+ * Recover downloads on app start: resume any partial files still on disk and
+ * clean up orphaned partials whose track is no longer in the queue.
+ */
+export function recoverDownloads(): void {
+  const snapshot = dlSvc.queueSnapshot();
+  const live = new Set(snapshot.map((r) => r.id));
+  for (const [id, data] of dlSvc.allResumeData()) {
+    if (!live.has(id)) {
+      // Orphaned partial file — clean it up.
+      try {
+        const f = new File(data.partUri);
+        if (f.exists) f.delete();
+      } catch {
+        /* ignore */
+      }
+      dlSvc.clearResumeData(id);
+    }
   }
 }
 
@@ -139,11 +177,11 @@ export function listenForDownloadProgress(): () => void {
         path: e.path,
         status: "done",
         progress: 1,
-        downloaded: 0,
-        total: 0,
+        downloaded: e.downloaded ?? 0,
+        total: e.total ?? 0,
       });
       const busy = Object.values(useLibrary.getState().downloads).some(
-        (d) => d.status === "queued" || d.status === "downloading"
+        (d) => d.status === "queued" || d.status === "downloading" || d.status === "finalizing"
       );
       if (!busy) useUI.getState().toast("Downloads finished", "success");
     } else if (e.type === "failed") {

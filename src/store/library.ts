@@ -42,7 +42,7 @@ export interface FollowedArtist {
 export interface DownloadItem {
   track: Track;
   path: string | null;
-  status: "queued" | "downloading" | "done" | "failed";
+  status: "queued" | "downloading" | "finalizing" | "done" | "failed";
   progress: number;
   downloaded: number;
   total: number;

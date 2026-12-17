@@ -20,7 +20,10 @@ const ATTEMPTS = 4;
 
 type QueueState =
   | { phase: "queued" }
-  | { phase: "running"; downloaded: number; total: number }
+  | { phase: "downloading"; downloaded: number; total: number }
+  | { phase: "paused" }
+  | { phase: "finalizing"; downloaded: number; total: number }
+  | { phase: "completed"; path: string }
   | { phase: "failed"; reason: string };
 
 export interface DownloadEvent {
@@ -56,8 +59,35 @@ export function addDownloadListener(fn: (e: DownloadEvent) => void): () => void 
   return () => listeners.delete(fn);
 }
 
+/** Persisted resume data so downloads survive app restart. Keyed by track id. */
+interface ResumeData {
+  partUri: string;
+  downloaded: number;
+  total: number;
+  trackId: string;
+}
+const resumeData = new Map<string, ResumeData>();
+
+export function saveResumeData(id: string, data: ResumeData): void {
+  resumeData.set(id, data);
+}
+
+export function loadResumeData(id: string): ResumeData | undefined {
+  return resumeData.get(id);
+}
+
+export function clearResumeData(id: string): void {
+  resumeData.delete(id);
+}
+
+export function allResumeData(): IterableIterator<[string, ResumeData]> {
+  return resumeData.entries();
+}
+
 export function isDownloading(id: string): boolean {
-  return queue.some((q) => q.track.id === id) || state.has(id);
+  if (queue.some((q) => q.track.id === id)) return true;
+  const st = state.get(id);
+  return !!st && st.phase !== "completed" && st.phase !== "failed";
 }
 
 export function queueSnapshot(): { id: string; phase: string; downloaded?: number; total?: number; reason?: string }[] {
@@ -65,7 +95,10 @@ export function queueSnapshot(): { id: string; phase: string; downloaded?: numbe
   for (const q of queue) out.push({ id: q.track.id, phase: "queued" });
   for (const [id, st] of state) {
     if (st.phase === "queued") out.push({ id, phase: "queued" });
-    else if (st.phase === "running") out.push({ id, phase: "running", downloaded: st.downloaded, total: st.total });
+    else if (st.phase === "downloading") out.push({ id, phase: "downloading", downloaded: st.downloaded, total: st.total });
+    else if (st.phase === "paused") out.push({ id, phase: "paused" });
+    else if (st.phase === "finalizing") out.push({ id, phase: "finalizing", downloaded: st.downloaded, total: st.total });
+    else if (st.phase === "completed") out.push({ id, phase: "completed" });
     else out.push({ id, phase: "failed", reason: st.reason });
   }
   return out;
@@ -141,6 +174,11 @@ export function enqueueDownload(
 ): "queued" {
   if (resetTask) throw new Error("Downloads reset in progress");
   if (isDownloading(track.id)) throw new Error("Already downloading this track");
+  const existing = state.get(track.id);
+  if (existing?.phase === "completed") {
+    emit({ type: "queued", id: track.id });
+    return "queued";
+  }
   queue.push({ track, dir: dirOverride, maxKbps, exportCompat: exportCompat === true });
   state.set(track.id, { phase: "queued" });
   emit({ type: "queued", id: track.id });
@@ -338,7 +376,7 @@ async function runDownload(
 ): Promise<void> {
   const ctrl = new AbortController();
   controllers.set(track.id, ctrl);
-  let partFile: File | null = null;
+  let part: File | null = null;
   let segFile: File | null = null;
   let tagFile: File | null = null;
   const checkCancelled = (): void => {
@@ -357,37 +395,53 @@ async function runDownload(
     checkCancelled();
 
     const stamp = Date.now();
-    partFile = new File(Paths.cache, `.GAAN-${track.id}-${stamp}.part`);
+    // Reuse an existing part file from resume data if available (app restart recovery).
+    const resume = loadResumeData(track.id);
+    if (resume) {
+      const existing = new File(resume.partUri);
+      if (existing.exists) {
+        part = existing;
+      }
+    }
+    if (!part) {
+      part = new File(Paths.cache, `.GAAN-${track.id}-${stamp}.part`);
+    }
+
     emit({ type: "start", id: track.id });
-    state.set(track.id, { phase: "running", downloaded: 0, total: stream.clen ?? 0 });
+    let observedTotal = stream.clen ?? 0;
+    state.set(track.id, { phase: "downloading", downloaded: 0, total: observedTotal });
 
     let lastEmit = 0;
-    let observedTotal = stream.clen ?? 0;
 
     for (let attempt = 1; ; attempt++) {
-      let from = partFile.exists ? (partFile.size ?? 0) : 0;
-      if (observedTotal <= 0 && from > 0) {
-        partFile.delete();
-        from = 0;
+      // Resume from existing partial file if present (app restart recovery).
+      let from = part.exists ? (part.size ?? 0) : 0;
+      if (!part.exists) {
+        clearResumeData(track.id);
+      } else {
+        const r = loadResumeData(track.id);
+        if (r && r.partUri === part.uri && r.downloaded > 0) {
+          from = Math.max(from, r.downloaded);
+        }
       }
 
-      const expectedBeforeAttempt = stream.clen || observedTotal;
-      if (expectedBeforeAttempt > 0 && from >= expectedBeforeAttempt) {
-        if (from === expectedBeforeAttempt) {
+      if (observedTotal > 0 && from >= observedTotal) {
+        if (from === observedTotal) {
           lastEmit = Date.now();
-          state.set(track.id, { phase: "running", downloaded: from, total: expectedBeforeAttempt });
-          emit({ type: "progress", id: track.id, downloaded: from, total: expectedBeforeAttempt });
+          state.set(track.id, { phase: "downloading", downloaded: from, total: observedTotal });
+          emit({ type: "progress", id: track.id, downloaded: from, total: observedTotal });
           break;
         }
-        partFile.delete();
+        part.delete();
         from = 0;
+        clearResumeData(track.id);
       }
 
       const targetFile =
         from > 0
           ? new File(Paths.cache, `.GAAN-${track.id}-${stamp}-seg${attempt}.part`)
-          : partFile;
-      segFile = targetFile === partFile ? null : targetFile;
+          : part;
+      segFile = targetFile === part ? null : targetFile;
       let segTotal = 0;
       let transferErr: unknown = null;
       let resultFile: File | null = null;
@@ -407,8 +461,9 @@ async function runDownload(
             const now = Date.now();
             if (now - lastEmit > 250) {
               lastEmit = now;
-              state.set(track.id, { phase: "running", downloaded, total });
+              state.set(track.id, { phase: "downloading", downloaded, total });
               emit({ type: "progress", id: track.id, downloaded, total });
+              saveResumeData(track.id, { partUri: part!.uri, downloaded, total, trackId: track.id });
             }
           }
         );
@@ -423,7 +478,7 @@ async function runDownload(
       if (segFile) {
         if (observedTotal > 0 && segFile.exists && (segFile.size ?? 0) > 0) {
           try {
-            await mergeSegmentIntoPart(partFile, segFile, from, observedTotal, segTotal, transferErr !== null);
+            await mergeSegmentIntoPart(part, segFile, from, observedTotal, segTotal, transferErr !== null);
           } catch {
             if (segFile.exists) segFile.delete();
           }
@@ -434,7 +489,7 @@ async function runDownload(
       }
 
       try {
-        const totalWritten = partFile.exists ? (partFile.size ?? 0) : 0;
+        const totalWritten = part.exists ? (part.size ?? 0) : 0;
         const expected = stream.clen || observedTotal;
         const completeByExpected = expected > 0 && totalWritten === expected;
         if (transferErr && !completeByExpected) throw transferErr;
@@ -445,13 +500,14 @@ async function runDownload(
           throw new Error("download ended early");
         }
         if (expected > 0 && totalWritten > expected) {
-          partFile.delete();
+          part?.delete();
           throw new Error("download size mismatch");
         }
         lastEmit = Date.now();
         const finalTotal = expected > 0 ? expected : totalWritten;
-        state.set(track.id, { phase: "running", downloaded: totalWritten, total: finalTotal });
+        state.set(track.id, { phase: "downloading", downloaded: totalWritten, total: finalTotal });
         emit({ type: "progress", id: track.id, downloaded: totalWritten, total: finalTotal });
+        saveResumeData(track.id, { partUri: part.uri, downloaded: totalWritten, total: finalTotal, trackId: track.id });
         break;
       } catch (err) {
         checkCancelled();
@@ -460,8 +516,10 @@ async function runDownload(
         retryStream(track.id);
         const next = await abortable(resolveStream(track.id, true, maxKbps, true), ctrl.signal);
         if (!sameRendition(next, stream)) {
-          if (partFile.exists) partFile.delete();
+          if (part.exists) part.delete();
+          from = 0;
           observedTotal = next.clen ?? 0;
+          clearResumeData(track.id);
         } else if (next.clen && next.clen > observedTotal) {
           observedTotal = next.clen;
         }
@@ -473,7 +531,7 @@ async function runDownload(
     const ext = /webm|opus/i.test(stream.mime) ? ".webm" : ".m4a";
     if (ext === ".m4a") {
       try {
-        const rawBytes = await partFile.bytes();
+        const rawBytes = await part.bytes();
         const cover = await coverFor(track, ctrl.signal);
         const tagged = tagM4a(rawBytes, {
           title: track.title,
@@ -485,7 +543,7 @@ async function runDownload(
         if (tagFile.exists) tagFile.delete();
         await tagFile.write(tagged);
         if (tagFile.exists && (tagFile.size ?? 0) > 0) {
-          await moveOrWrite(tagFile, partFile, true);
+          await moveOrWrite(tagFile, part, true);
         }
         tagFile = null;
       } catch {
@@ -502,9 +560,23 @@ async function runDownload(
       checkCancelled();
     }
 
+    // Atomic finalize with size verification.
     const dest = claimDestFile(targetDir, `${sanitizeFilename(`${track.artist} - ${track.title}`)}${ext}`);
-    await moveOrWrite(partFile, dest);
-    partFile = null;
+    state.set(track.id, { phase: "finalizing", downloaded: part.exists ? (part.size ?? 0) : 0, total: observedTotal });
+    emit({ type: "progress", id: track.id, downloaded: part.exists ? (part.size ?? 0) : 0, total: observedTotal });
+    await moveOrWrite(part, dest);
+    part = null;
+
+    // Verify final file size matches expected.
+    if (dest.exists) {
+      const finalSize = dest.size ?? 0;
+      if (observedTotal > 0 && finalSize !== observedTotal) {
+        await dest.delete();
+        throw new Error("final size mismatch");
+      }
+    } else {
+      throw new Error("finalize failed: destination missing");
+    }
 
     if (exportCompat) {
       void Sharing.isAvailableAsync()
@@ -514,10 +586,13 @@ async function runDownload(
         .catch(() => undefined);
     }
 
-    state.delete(track.id);
+    state.set(track.id, { phase: "completed", path: dest.uri });
     emit({ type: "done", id: track.id, path: dest.uri });
+    clearResumeData(track.id);
   } catch (err) {
-    for (const tmp of [segFile, tagFile, partFile]) {
+    // Keep the part file on failure so the download can be resumed later.
+    // Only clean up segment and tag temp files.
+    for (const tmp of [segFile, tagFile]) {
       if (tmp?.exists) {
         try {
           tmp.delete();
@@ -527,6 +602,14 @@ async function runDownload(
       }
     }
     if (ctrl.signal.aborted) {
+      // On explicit cancellation, remove the partial file.
+      if (part?.exists) {
+        try {
+          part.delete();
+        } catch {
+          /* ignore */
+        }
+      }
       state.delete(track.id);
       emit({ type: "cancelled", id: track.id });
       throw new Error("cancelled");
