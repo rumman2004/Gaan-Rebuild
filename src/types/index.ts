@@ -177,6 +177,7 @@ export interface SpotifyStatus {
   connected: boolean;
   name?: string;
   problem?: string;
+  refreshing?: boolean;
 }
 
 export interface RoomState {

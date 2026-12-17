@@ -49,6 +49,7 @@ interface Saved {
 export class SpotifySessionError extends Error {}
 const CHANGED = "Spotify changed something, so GAAN couldn't read it. Try again later, or reconnect Spotify.";
 const EXPIRED = "Your Spotify session has ended. Connect Spotify again.";
+const INVALID_GRANT = "invalid_grant";
 const COOKIE = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{20,4096}$/;
 
 let memSaved: Saved | null = null;
@@ -94,13 +95,14 @@ async function get(url: string, init: RequestInit = {}): Promise<Response> {
   }
 }
 
-const live: { owner: string; access: { token: string; expiresAt: number } | null; problem: string | null } = {
+const live: { owner: string; access: { token: string; expiresAt: number } | null; problem: string | null; refreshPromise: Promise<{ token: string; expiresAt: number } | null> | null } = {
   owner: "",
   access: null,
   problem: null,
+  refreshPromise: null,
 };
 function here(): typeof live {
-  if (live.owner !== currentOwner()) Object.assign(live, { owner: currentOwner(), access: null, problem: null });
+  if (live.owner !== currentOwner()) Object.assign(live, { owner: currentOwner(), access: null, problem: null, refreshPromise: null });
   return live;
 }
 
@@ -232,11 +234,39 @@ async function mint(cookie: string, fresh = false): Promise<{ token: string; exp
 
 async function userToken(): Promise<string> {
   const s = here();
-  if (s.access && Date.now() < s.access.expiresAt - 30_000) return s.access.token;
+  if (s.access && Date.now() < s.access.expiresAt - 60_000) return s.access.token;
   const cookie = await getSecret(secretKey());
   if (!cookie) throw new SpotifySessionError("Connect Spotify first.");
-  s.access = await mint(cookie);
-  return s.access.token;
+
+  // Single-flight: if a refresh is already in progress, all callers await it.
+  if (s.refreshPromise) {
+    const refreshed = await s.refreshPromise;
+    if (refreshed) return refreshed.token;
+    throw new SpotifySessionError(EXPIRED);
+  }
+
+  s.refreshPromise = (async () => {
+    try {
+      const refreshed = await mint(cookie);
+      s.access = refreshed;
+      s.problem = null;
+      return refreshed;
+    } catch (err) {
+      s.access = null;
+      if (err instanceof SpotifySessionError) {
+        s.problem = err.message;
+      } else {
+        s.problem = CHANGED;
+      }
+      return null;
+    } finally {
+      s.refreshPromise = null;
+    }
+  })();
+
+  const refreshed = await s.refreshPromise;
+  if (refreshed) return refreshed.token;
+  throw new SpotifySessionError(EXPIRED);
 }
 
 async function signedIn<T>(read: (token: string) => Promise<T>): Promise<T> {
@@ -247,13 +277,21 @@ async function signedIn<T>(read: (token: string) => Promise<T>): Promise<T> {
       result = await read(await userToken());
     } catch (err) {
       if (!(err instanceof SpotifySessionError) || !s.access) throw err;
+      // Token expired or invalid — try one refresh, then give up.
       s.access = null;
       result = await read(await userToken());
     }
     s.problem = null;
     return result;
   } catch (err) {
-    s.problem = err instanceof SpotifySessionError ? err.message : CHANGED;
+    // Only real invalid_grant / session-ended errors trigger reconnect.
+    // Transient network errors or 5xx keep the connection alive — the UI
+    // shows "Refreshing" but does not ask the user to reconnect.
+    if (err instanceof SpotifySessionError) {
+      s.problem = err.message;
+    } else {
+      s.problem = CHANGED;
+    }
     throw new Error(s.problem);
   }
 }
@@ -307,8 +345,11 @@ export async function spotifyCanvas(
 export async function spotifyStatus(): Promise<SpotifyStatus> {
   const a = await readAccount();
   if (!a.hasCookie) return { connected: false };
-  const { problem } = here();
-  return { connected: true, ...(a.name ? { name: a.name } : {}), ...(problem ? { problem } : {}) };
+  const s = here();
+  if (s.refreshPromise) {
+    return { connected: true, ...(a.name ? { name: a.name } : {}), refreshing: true, ...(s.problem ? { problem: s.problem } : {}) };
+  }
+  return { connected: true, ...(a.name ? { name: a.name } : {}), ...(s.problem ? { problem: s.problem } : {}) };
 }
 
 export async function spotifyPlaylists(): Promise<SpotifyPlaylistInfo[]> {
