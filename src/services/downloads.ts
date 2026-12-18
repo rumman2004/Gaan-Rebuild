@@ -3,12 +3,14 @@
  * Concurrency cap = 2, DownloadTask streaming progress, retry up to 4 attempts,
  * pure-TS M4A atom tagging + cover embedding via src/utils/m4aTags.ts.
  */
+import { AppState, type AppStateStatus, Platform } from "react-native";
 import { Directory, DownloadTask, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import type { Track } from "../types";
 import { upgradeThumb } from "../utils/artwork";
 import { streamTtlMs } from "../utils/audioFormat";
 import { tagM4a, type M4aTags } from "../utils/m4aTags";
+import { setNativeDownloadForeground } from "./audioBridge";
 import { resolveStream, retryStream, type ResolvedStream } from "./musicService";
 import { readData, readDataSync, writeData } from "./storage";
 
@@ -645,6 +647,8 @@ async function drain(): Promise<void> {
     const next = queue.shift();
     if (!next) break;
     active++;
+    const label = [next.track.artist, next.track.title].filter(Boolean).join(" - ");
+    void setNativeDownloadForeground(true, label);
     const worker = runDownload(next.track, next.dir, next.maxKbps, next.exportCompat)
       .catch((err: unknown) => {
         const reason = err instanceof Error ? err.message : String(err);
@@ -656,7 +660,11 @@ async function drain(): Promise<void> {
       .finally(() => {
         active--;
         workers.delete(worker);
-        if (queue.length > 0) void drain();
+        if (queue.length > 0) {
+          void drain();
+        } else if (active === 0) {
+          void setNativeDownloadForeground(false);
+        }
       });
     workers.add(worker);
   }
@@ -756,6 +764,12 @@ async function copyOrWrite(src: File, dest: File): Promise<void> {
   await dest.write(data);
 }
 
+function isForegroundAppState(
+  next: AppStateStatus | string | null | undefined = AppState.currentState
+): boolean {
+  return next !== "background" && next !== "inactive";
+}
+
 async function downloadSegment(
   trackId: string,
   stream: ResolvedStream,
@@ -770,28 +784,77 @@ async function downloadSegment(
   ctrl.signal.addEventListener("abort", onParentAbort, { once: true });
 
   let stalled = false;
-  let lastBytes = 0;
+  let lastProgressBytes = 0;
+  let lastDiskBytes = targetFile.exists ? (targetFile.size ?? 0) : 0;
   let segTotal = 0;
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
   let task: DownloadTask | null = null;
+  let appActive = isForegroundAppState();
+
+  const clearStall = (): void => {
+    if (stallTimer) {
+      clearTimeout(stallTimer);
+      stallTimer = null;
+    }
+  };
 
   const armStall = (): void => {
-    if (stallTimer) clearTimeout(stallTimer);
+    clearStall();
+    // Pause stall detection when backgrounded/screen-locked; suspended JS timers
+    // and throttled progress callbacks must not abort active native transfers.
+    if (!appActive || ctrl.signal.aborted || attemptCtrl.signal.aborted) return;
     stallTimer = setTimeout(() => {
+      stallTimer = null;
+      if (!isForegroundAppState()) {
+        appActive = false;
+        return;
+      }
+      const diskBytes = targetFile.exists ? (targetFile.size ?? 0) : 0;
+      if (diskBytes > lastDiskBytes) {
+        lastDiskBytes = diskBytes;
+        const reported = Math.max(lastProgressBytes, diskBytes);
+        lastProgressBytes = reported;
+        const ignoredRange = fromOffset > 0 && knownTotal > 0 && segTotal === knownTotal;
+        const base = ignoredRange ? 0 : fromOffset;
+        onProgress(base + reported, knownTotal > 0 ? knownTotal : base + reported, segTotal);
+        armStall();
+        return;
+      }
       stalled = true;
       attemptCtrl.abort();
       task?.cancel();
     }, STALL_MS);
   };
 
+  let appStateSub: { remove?: () => void } | undefined;
+  try {
+    appStateSub = AppState.addEventListener?.("change", (nextState: AppStateStatus) => {
+      const nextActive = isForegroundAppState(nextState);
+      if (nextActive === appActive) return;
+      appActive = nextActive;
+      if (!appActive) {
+        clearStall();
+      } else {
+        const diskBytes = targetFile.exists ? (targetFile.size ?? 0) : 0;
+        if (diskBytes > lastDiskBytes) lastDiskBytes = diskBytes;
+        armStall();
+      }
+    });
+  } catch {
+    appStateSub = undefined;
+  }
+
   try {
     armStall();
     task = new DownloadTask(stream.url, targetFile, {
       headers: buildDownloadHeaders(stream.headers, fromOffset),
       signal: attemptCtrl.signal,
+      ...(Platform.OS === "ios" ? { sessionType: "background" as const } : {}),
       onProgress: ({ bytesWritten, totalBytes }) => {
-        if (bytesWritten > lastBytes) {
-          lastBytes = bytesWritten;
+        const diskBytes = targetFile.exists ? (targetFile.size ?? 0) : 0;
+        if (bytesWritten > lastProgressBytes || diskBytes > lastDiskBytes) {
+          if (bytesWritten > lastProgressBytes) lastProgressBytes = bytesWritten;
+          if (diskBytes > lastDiskBytes) lastDiskBytes = diskBytes;
           armStall();
         }
         if (totalBytes > 0) segTotal = totalBytes;
@@ -818,7 +881,12 @@ async function downloadSegment(
     }
     throw err;
   } finally {
-    if (stallTimer) clearTimeout(stallTimer);
+    clearStall();
+    try {
+      appStateSub?.remove?.();
+    } catch {
+      /* ignore */
+    }
     ctrl.signal.removeEventListener("abort", onParentAbort);
     if (activeTasks.get(trackId) === task) activeTasks.delete(trackId);
   }

@@ -200,6 +200,30 @@ class GaanAudioModule : Module() {
       }
     }
 
+    AsyncFunction("setDownloadForeground") { active: Boolean, title: String ->
+      mainHandler.post {
+        val ctx = appContext.reactContext ?: return@post
+        GaanDownloadBus.active = active
+        if (!active) {
+          try {
+            ctx.stopService(Intent(ctx, GaanDownloadService::class.java))
+          } catch (_: Throwable) {}
+          return@post
+        }
+        if (title.isNotBlank()) {
+          GaanDownloadBus.subtitle = title
+        }
+        val intent = Intent(ctx, GaanDownloadService::class.java).apply {
+          action = GaanDownloadService.ACTION_START
+          putExtra(GaanDownloadService.EXTRA_TITLE, title)
+        }
+        try {
+          ContextCompat.startForegroundService(ctx, intent)
+          GaanDownloadBus.service?.postNotification()
+        } catch (_: Throwable) {}
+      }
+    }
+
     AsyncFunction("getOutputDevices") {
       listOutputs()
     }

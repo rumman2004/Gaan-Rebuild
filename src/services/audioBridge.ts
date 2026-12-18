@@ -71,6 +71,7 @@ interface GaanAudioNativeModule {
   setEq(enabled: boolean, gains: number[], autoHeadroom: boolean): Promise<void>;
   setSkipSilence(enabled: boolean): Promise<void>;
   setNowPlaying(meta: NativeMediaMetadata | null, playing: boolean, position: number): Promise<void>;
+  setDownloadForeground?(active: boolean, title: string): Promise<void>;
   getOutputDevices(): Promise<AudioOutputDevice[]>;
   setOutputDevice(deviceId: string): Promise<boolean>;
   showAirPlayPicker(): Promise<void>;
@@ -142,6 +143,15 @@ export async function updateNativeNowPlaying(
   position: number
 ): Promise<void> {
   if (native) await native.setNowPlaying(meta, playing, position);
+}
+
+export async function setNativeDownloadForeground(active: boolean, title = ""): Promise<void> {
+  if (!native || typeof native.setDownloadForeground !== "function") return;
+  try {
+    await native.setDownloadForeground(active, title);
+  } catch {
+    /* ignore on unsupported OS / background start restriction */
+  }
 }
 
 export async function listAudioOutputDevices(): Promise<AudioOutputDevice[]> {

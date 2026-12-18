@@ -13,6 +13,7 @@ module.exports = function withGaanMedia(config) {
     const required = [
       "android.permission.INTERNET",
       "android.permission.FOREGROUND_SERVICE",
+      "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
       "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
       "android.permission.WAKE_LOCK",
       "android.permission.MODIFY_AUDIO_SETTINGS",
@@ -48,6 +49,16 @@ module.exports = function withGaanMedia(config) {
               ],
             },
           ],
+        });
+      }
+      const downloadServiceName = "expo.modules.gaanaudio.GaanDownloadService";
+      if (!application.service.some((s) => s.$?.["android:name"] === downloadServiceName)) {
+        application.service.push({
+          $: {
+            "android:name": downloadServiceName,
+            "android:foregroundServiceType": "dataSync",
+            "android:exported": "false",
+          },
         });
       }
 

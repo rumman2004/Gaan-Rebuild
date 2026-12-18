@@ -3,9 +3,11 @@
  * progress orchestration (`src/services/downloadsOrchestrator.ts`).
  */
 import React from "react";
+import { AppState, type AppStateStatus } from "react-native";
 import { render, screen } from "@testing-library/react-native";
 import { DownloadBadge } from "../src/components/TrackList";
 import { DownloadsScreen } from "../src/screens/DownloadsScreen";
+import * as audioBridge from "../src/services/audioBridge";
 import {
   addDownloadListener,
   buildDownloadHeaders,
@@ -1225,5 +1227,142 @@ describe("offline downloads resume & header handling", () => {
     const failedEvt = events.find((e) => e.type === "failed");
     expect(failedEvt?.reason).toMatch(/not enough storage space/i);
     expect(getPersistedDownloadJobs()[0]?.phase).toBe("failed");
+  });
+
+  test("does not false-stall while AppState is backgrounded with a paused event stream", async () => {
+    jest.useFakeTimers();
+    const listeners = new Set<(state: AppStateStatus) => void>();
+    const removeMock = jest.fn((handler: (state: AppStateStatus) => void) => {
+      listeners.delete(handler);
+    });
+    const prevState = AppState.currentState;
+    (AppState as { currentState: string | null | undefined }).currentState = "active";
+    const appStateSpy = jest.spyOn(AppState, "addEventListener").mockImplementation(((_event: string, handler: (state: AppStateStatus) => void) => {
+      listeners.add(handler);
+      return { remove: () => removeMock(handler) };
+    }) as typeof AppState.addEventListener);
+    const fgSpy = jest.spyOn(audioBridge, "setNativeDownloadForeground").mockResolvedValue(undefined);
+
+    const emitAppState = (next: AppStateStatus) => {
+      (AppState as { currentState: string | null | undefined }).currentState = next;
+      for (const h of [...listeners]) h(next);
+    };
+
+    try {
+      const full = makeBytes(80, 19);
+      mockResolveStream.mockResolvedValue({
+        url: "https://cdn.example/bg-download",
+        mime: "audio/mp4",
+        lufs: null,
+        headers: { "User-Agent": "UA-BG" },
+        itag: 140,
+        clen: full.byteLength,
+      });
+
+      let attemptCount = 0;
+      let finishTransfer!: (data: Uint8Array) => void;
+      mockDownloadState.handler = async ({ signal, onProgress }) => {
+        attemptCount += 1;
+        onProgress?.({ bytesWritten: 16, totalBytes: 80 });
+        return await new Promise<Uint8Array | null>((resolve, reject) => {
+          finishTransfer = resolve;
+          signal?.addEventListener(
+            "abort",
+            () => {
+              const err = new Error("Aborted");
+              err.name = "AbortError";
+              reject(err);
+            },
+            { once: true }
+          );
+        });
+      };
+
+      const events: DownloadEvent[] = [];
+      const off = addDownloadListener((e) => events.push(e));
+      enqueueDownload(TRACK);
+
+      // Flush initial async resolveStream + first progress callback before locking screen.
+      await jest.advanceTimersByTimeAsync(50);
+      expect(attemptCount).toBe(1);
+
+      // Transition to background and pause all JS progress callbacks for 2 minutes (> 6x STALL_MS).
+      emitAppState("background");
+      await jest.advanceTimersByTimeAsync(120_000);
+
+      // Transfer must NOT abort or retry while backgrounded.
+      expect(attemptCount).toBe(1);
+      expect(events.some((e) => e.type === "failed")).toBe(false);
+
+      // Return to foreground, deliver remaining bytes, and complete cleanly.
+      emitAppState("active");
+      finishTransfer(full);
+      await jest.advanceTimersByTimeAsync(50);
+      off();
+
+      const doneEvt = events.find((e) => e.type === "done");
+      expect(doneEvt).toBeDefined();
+      expect(mockVfs.get(doneEvt!.path!)).toEqual(full);
+      expect(removeMock).toHaveBeenCalled();
+      expect(fgSpy).toHaveBeenCalledWith(true, "Test Artist - Test Song");
+      expect(fgSpy).toHaveBeenCalledWith(false);
+    } finally {
+      (AppState as { currentState: string | null | undefined }).currentState = prevState;
+      appStateSpy.mockRestore();
+      fgSpy.mockRestore();
+    }
+  });
+
+  test("extends active stall timer when target file bytes grow on disk without JS progress events", async () => {
+    jest.useFakeTimers();
+    const prevState = AppState.currentState;
+    (AppState as { currentState: string | null | undefined }).currentState = "active";
+
+    try {
+      const full = makeBytes(64, 29);
+      mockResolveStream.mockResolvedValue({
+        url: "https://cdn.example/disk-growth",
+        mime: "audio/mp4",
+        lufs: null,
+        headers: { "User-Agent": "UA-DISK" },
+        itag: 140,
+        clen: full.byteLength,
+      });
+
+      let attemptCount = 0;
+      let targetUri = "";
+      let finishTransfer!: (data: Uint8Array) => void;
+      mockDownloadState.handler = async ({ destUri }) => {
+        attemptCount += 1;
+        targetUri = destUri;
+        return await new Promise<Uint8Array | null>((resolve) => {
+          finishTransfer = resolve;
+        });
+      };
+
+      const events: DownloadEvent[] = [];
+      const off = addDownloadListener((e) => events.push(e));
+      enqueueDownload(TRACK);
+
+      await jest.advanceTimersByTimeAsync(10);
+      // Native writer appends to disk even while JS onProgress events stay silent.
+      mockVfs.set(targetUri, full.slice(0, 32));
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(attemptCount).toBe(1);
+
+      mockVfs.set(targetUri, full.slice(0, 48));
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(attemptCount).toBe(1);
+
+      finishTransfer(full);
+      await jest.advanceTimersByTimeAsync(50);
+      off();
+
+      const doneEvt = events.find((e) => e.type === "done");
+      expect(doneEvt).toBeDefined();
+      expect(attemptCount).toBe(1);
+    } finally {
+      (AppState as { currentState: string | null | undefined }).currentState = prevState;
+    }
   });
 });
