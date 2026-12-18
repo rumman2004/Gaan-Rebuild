@@ -9,15 +9,21 @@ import { DownloadsScreen } from "../src/screens/DownloadsScreen";
 import {
   addDownloadListener,
   buildDownloadHeaders,
-  clearResumeData,
   enqueueDownload,
+  flushPersistedQueueForTests,
+  getPersistedDownloadJobs,
   isDownloading,
-  loadResumeData,
+  MAX_RECOVERY_ATTEMPTS,
+  PART_MAX_AGE_MS,
+  partFileFor,
+  pauseDownload,
   resetDownloads,
-  saveResumeData,
+  resetInMemoryDownloadsForTests,
+  resumeDownload,
   type DownloadEvent,
 } from "../src/services/downloads";
-import { listenForDownloadProgress } from "../src/services/downloadsOrchestrator";
+import { listenForDownloadProgress, recoverDownloads } from "../src/services/downloadsOrchestrator";
+import { writeData } from "../src/services/storage";
 import { useLibrary } from "../src/store/library";
 import type { Track } from "../src/types";
 
@@ -30,8 +36,10 @@ type MockDownloadHandler = (opts: {
 }) => Promise<Uint8Array | null>;
 
 const mockVfs = new Map<string, Uint8Array>();
+const mockFileMtimes = new Map<string, number>();
 const mockDirs = new Set<string>(["file:///mock-docs/", "file:///mock-cache/", "file:///mock-docs/GAAN-Downloads/"]);
 const mockDownloadState: { handler: MockDownloadHandler | null } = { handler: null };
+const mockDiskSpace: { available: number | undefined } = { available: undefined };
 const mockRecordedRequests: { url: string; headers?: Record<string, string> }[] = [];
 
 const mockFileHooks: { onWrite?: (uri: string, data: Uint8Array) => Uint8Array } = {};
@@ -66,7 +74,13 @@ jest.mock("expo-file-system", () => {
       }
     }
     list(): unknown[] {
-      return [];
+      const files: MockFile[] = [];
+      for (const k of mockVfs.keys()) {
+        if (k.startsWith(this.uri) && !k.slice(this.uri.length).includes("/")) {
+          files.push(new MockFile(k));
+        }
+      }
+      return files;
     }
   }
 
@@ -83,6 +97,12 @@ jest.mock("expo-file-system", () => {
       const data = mockVfs.get(this.uri);
       return data ? data.byteLength : null;
     }
+    get lastModified(): number | null {
+      return mockFileMtimes.get(this.uri) ?? null;
+    }
+    get modificationTime(): number | null {
+      return this.lastModified;
+    }
     async write(content: string | Uint8Array, options?: { append?: boolean }): Promise<void> {
       const raw =
         typeof content === "string"
@@ -98,6 +118,7 @@ jest.mock("expo-file-system", () => {
       } else {
         mockVfs.set(this.uri, next);
       }
+      mockFileMtimes.set(this.uri, Date.now());
     }
     async bytes(): Promise<Uint8Array> {
       const data = mockVfs.get(this.uri);
@@ -118,11 +139,15 @@ jest.mock("expo-file-system", () => {
         throw new Error("Destination exists");
       }
       mockVfs.set(dest.uri, data);
+      const mt = mockFileMtimes.get(this.uri);
+      if (mt !== undefined) mockFileMtimes.set(dest.uri, mt);
       mockVfs.delete(this.uri);
+      mockFileMtimes.delete(this.uri);
       this.uri = dest.uri;
     }
     delete(): void {
       mockVfs.delete(this.uri);
+      mockFileMtimes.delete(this.uri);
     }
   }
 
@@ -180,8 +205,15 @@ jest.mock("expo-file-system", () => {
     File: MockFile,
     DownloadTask: MockDownloadTask,
     Paths: {
-      document: { uri: "file:///mock-docs/" },
-      cache: { uri: "file:///mock-cache/" },
+      get document() {
+        return new MockDirectory("file:///mock-docs/");
+      },
+      get cache() {
+        return new MockDirectory("file:///mock-cache/");
+      },
+      get availableDiskSpace() {
+        return mockDiskSpace.available;
+      },
     },
   };
 });
@@ -239,7 +271,9 @@ describe("offline downloads resume & header handling", () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     mockVfs.clear();
+    mockFileMtimes.clear();
     mockFileHooks.onWrite = undefined;
+    mockDiskSpace.available = undefined;
     mockDirs.clear();
     mockDirs.add("file:///mock-docs/");
     mockDirs.add("file:///mock-cache/");
@@ -488,9 +522,13 @@ describe("offline downloads resume & header handling", () => {
     expect(events.some((e) => e.type === "done")).toBe(false);
     expect(isDownloading(TRACK.id)).toBe(false);
     expect(useLibrary.getState().downloads[TRACK.id]?.status).toBe("failed");
-    // Partial file is kept on disk for resume; cleaned up on app start via recoverDownloads.
+    // Stable document-directory part file is preserved for resume; cache stays clean.
     const cacheLeftovers = [...mockVfs.keys()].filter((k) => k.startsWith("file:///mock-cache/"));
-    expect(cacheLeftovers.length).toBeGreaterThan(0);
+    expect(cacheLeftovers).toEqual([]);
+    const stablePartUri = partFileFor(TRACK.id).uri;
+    expect(stablePartUri).toMatch(/^file:\/\/\/mock-docs\/GAAN-Downloads\/\.partials\//);
+    expect(mockVfs.has(stablePartUri)).toBe(true);
+    expect(useLibrary.getState().downloads[TRACK.id]?.reason).toBe("connection reset");
   });
 
   test("aborts stalled stream after 20s and resumes to completion", async () => {
@@ -678,7 +716,7 @@ describe("offline downloads resume & header handling", () => {
       return rawMp4;
     };
     mockFileHooks.onWrite = (uri, data) => {
-      if (uri.startsWith("file:///mock-docs/GAAN-Downloads/")) {
+      if (uri.startsWith("file:///mock-docs/GAAN-Downloads/") && !uri.includes("/.partials/")) {
         return data.slice(0, 12);
       }
       return data;
@@ -704,28 +742,40 @@ describe("offline downloads resume & header handling", () => {
     const destBytes = mockVfs.get("file:///mock-docs/GAAN-Downloads/Test Artist - Test Song.m4a");
     expect(destBytes?.byteLength).toBe(12);
 
-    const rawPart = [...mockVfs.entries()].find(([k]) => k.startsWith("file:///mock-cache/.GAAN-vid-dl-1-") && k.endsWith(".part"));
+    const rawPart = mockVfs.get(partFileFor(TRACK.id).uri);
     expect(rawPart).toBeDefined();
-    expect(rawPart![1].byteLength).toBe(rawMp4.byteLength);
+    expect(rawPart!.byteLength).toBe(rawMp4.byteLength);
   });
 
   // --- Bug 1 regression tests ---
 
   test("resumes from saved byte offset after app restart instead of restarting from 0", async () => {
-    jest.useFakeTimers();
     const full = makeBytes(100, 11);
     const part99 = full.slice(0, 99);
     const tail1 = full.slice(99);
 
-    // Simulate app restart: a partial file and resume data exist from a previous run.
+    // Simulate app restart: a partial file (including legacy cache path) and persisted job exist from a previous run.
     const partUri = "file:///mock-cache/.GAAN-vid-dl-1-1234567890.part";
     mockVfs.set(partUri, part99);
-    saveResumeData(TRACK.id, {
-      partUri,
-      downloaded: 99,
-      total: 100,
-      trackId: TRACK.id,
-    });
+    await writeData(
+      "downloads-queue",
+      {
+        [TRACK.id]: {
+          track: TRACK,
+          partUri,
+          phase: "paused",
+          downloaded: 99,
+          total: 100,
+          itag: 140,
+          clen: full.byteLength,
+          mime: "audio/mp4",
+          recoveryCount: 0,
+          updatedAt: Date.now(),
+        },
+      },
+      { silent: true }
+    );
+    resetInMemoryDownloadsForTests();
 
     mockResolveStream.mockResolvedValue({
       url: "https://cdn.example/resume",
@@ -735,7 +785,7 @@ describe("offline downloads resume & header handling", () => {
       itag: 140,
       clen: full.byteLength,
     });
-    mockDownloadState.handler = async ({ destUri, headers, onProgress }) => {
+    mockDownloadState.handler = async ({ headers, onProgress }) => {
       expect(headers?.Range).toBe("bytes=99-");
       onProgress?.({ bytesWritten: 1, totalBytes: 1 });
       return tail1;
@@ -745,7 +795,9 @@ describe("offline downloads resume & header handling", () => {
     const off = addDownloadListener((e) => events.push(e));
     enqueueDownload(TRACK);
 
-    await jest.advanceTimersByTimeAsync(2_000);
+    for (let i = 0; i < 40 && !events.some((e) => e.type === "done" || e.type === "failed"); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
     off();
 
     const doneEvt = events.find((e) => e.type === "done");
@@ -797,9 +849,13 @@ describe("offline downloads resume & header handling", () => {
     expect(events.some((e) => e.type === "done")).toBe(false);
     expect(isDownloading(TRACK.id)).toBe(false);
     expect(useLibrary.getState().downloads[TRACK.id]?.status).toBe("failed");
-    // Partial file is kept on disk for resume; cleaned up on app start via recoverDownloads.
+    // Stable document-directory part file is preserved for resume; cache stays clean.
     const cacheLeftovers = [...mockVfs.keys()].filter((k) => k.startsWith("file:///mock-cache/"));
-    expect(cacheLeftovers.length).toBeGreaterThan(0);
+    expect(cacheLeftovers).toEqual([]);
+    const stablePartUri = partFileFor(TRACK.id).uri;
+    expect(stablePartUri).toMatch(/^file:\/\/\/mock-docs\/GAAN-Downloads\/\.partials\//);
+    expect(mockVfs.has(stablePartUri)).toBe(true);
+    expect(useLibrary.getState().downloads[TRACK.id]?.reason).toBe("connection reset");
   });
 
   test("duplicate enqueue of same track id is ignored", async () => {
@@ -958,5 +1014,216 @@ describe("offline downloads resume & header handling", () => {
     const doneEvt = events.find((e) => e.type === "done");
     expect(doneEvt?.path).toBe("file:///mock-docs/GAAN-Downloads/Test Artist - Test Song.m4a");
     expect(mockVfs.get(doneEvt!.path!)).toEqual(m4aPayload);
+  });
+
+  test("persists queue without URLs, pauses/resumes cleanly, and app restart resumes from real part.size rather than stale downloaded telemetry", async () => {
+    const full = makeBytes(100, 17);
+    const prefix40 = full.slice(0, 40);
+    const tail60 = full.slice(40);
+    mockResolveStream.mockResolvedValue({
+      url: "https://cdn.example/secret-stream?sig=SECRET_SIG&key=SECRET_KEY",
+      mime: "audio/mp4",
+      lufs: null,
+      headers: { "User-Agent": "VISIONOS-UA" },
+      itag: 140,
+      clen: full.byteLength,
+    });
+
+    let call = 0;
+    let releaseAttempt1!: () => void;
+    mockDownloadState.handler = async ({ destUri, headers, signal, onProgress }) => {
+      call += 1;
+      if (call === 1) {
+        mockVfs.set(destUri, prefix40);
+        mockFileMtimes.set(destUri, Date.now());
+        onProgress?.({ bytesWritten: 40, totalBytes: 100 });
+        await new Promise<void>((resolve) => {
+          releaseAttempt1 = resolve;
+          signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        throw err;
+      }
+      // Resume must use exact on-disk size (40), NOT inflated saved downloaded (95).
+      expect(headers?.Range).toBe("bytes=40-");
+      onProgress?.({ bytesWritten: 60, totalBytes: 60 });
+      return tail60;
+    };
+
+    const events: DownloadEvent[] = [];
+    const off = addDownloadListener((e) => events.push(e));
+    enqueueDownload(TRACK);
+
+    // Wait until download segment 1 writes 40 bytes and pauses.
+    for (let i = 0; i < 40 && !releaseAttempt1; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(pauseDownload(TRACK.id)).toBe(true);
+    for (let i = 0; i < 40 && !events.some((e) => e.type === "paused"); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await flushPersistedQueueForTests();
+
+    const stablePart = partFileFor(TRACK.id).uri;
+    expect(mockVfs.get(stablePart)).toEqual(prefix40);
+    // Verify persisted JSON never contains URLs or secrets.
+    const queueRaw = new TextDecoder().decode(mockVfs.get("file:///mock-docs/gaan-data/downloads-queue.json"));
+    expect(queueRaw).not.toContain("https://");
+    expect(queueRaw).not.toContain("SECRET_SIG");
+    expect(queueRaw).not.toContain("SECRET_KEY");
+
+    // Simulate paused -> explicit resume before simulating process kill & restart.
+    const saved = getPersistedDownloadJobs()[0]!;
+    expect(saved.phase).toBe("paused");
+    expect(saved.downloaded).toBe(40);
+
+    // Simulate process death where saved downloaded telemetry says 95 bytes while disk only has 40 bytes.
+    await writeData(
+      "downloads-queue",
+      {
+        [TRACK.id]: {
+          ...saved,
+          phase: "downloading",
+          downloaded: 95,
+          recoveryCount: 0,
+        },
+      },
+      { silent: true }
+    );
+    resetInMemoryDownloadsForTests();
+
+    await recoverDownloads();
+    for (let i = 0; i < 50 && !events.some((e) => e.type === "done" || e.type === "failed"); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    off();
+
+    expect(resumeDownload("non-existent")).toBe(false);
+    const doneEvt = events.find((e) => e.type === "done");
+    expect(doneEvt).toBeDefined();
+    expect(mockVfs.get(doneEvt!.path!)).toEqual(full);
+  });
+
+  test("merges non-empty range segment even when Content-Length is unknown", async () => {
+    jest.useFakeTimers();
+    const full = makeBytes(50, 23);
+    mockResolveStream.mockResolvedValue({
+      url: "https://cdn.example/unknown-len",
+      mime: "audio/mp4",
+      lufs: null,
+      headers: { "User-Agent": "UA" },
+      itag: 140,
+      clen: undefined,
+    });
+
+    let call = 0;
+    mockDownloadState.handler = async ({ destUri, headers, onProgress }) => {
+      call += 1;
+      if (call === 1) {
+        mockVfs.set(destUri, full.slice(0, 30));
+        onProgress?.({ bytesWritten: 30, totalBytes: 0 });
+        throw new Error("socket reset");
+      }
+      expect(headers?.Range).toBe("bytes=30-");
+      onProgress?.({ bytesWritten: 20, totalBytes: 0 });
+      return full.slice(30);
+    };
+
+    const events: DownloadEvent[] = [];
+    const off = addDownloadListener((e) => events.push(e));
+    enqueueDownload(TRACK);
+
+    await jest.advanceTimersByTimeAsync(2_000);
+    off();
+
+    const doneEvt = events.find((e) => e.type === "done");
+    expect(doneEvt).toBeDefined();
+    expect(mockVfs.get(doneEvt!.path!)).toEqual(full);
+  });
+
+  test("app-start recovery deletes orphaned and expired part files and never loops past MAX_RECOVERY_ATTEMPTS", async () => {
+    const expiredTrack: Track = { id: "vid-expired", title: "Expired", artist: "Artist", duration: 100, thumb: "" };
+    const loopedTrack: Track = { id: "vid-looped", title: "Looped", artist: "Artist", duration: 100, thumb: "" };
+    const expiredPartUri = partFileFor(expiredTrack.id).uri;
+    const loopedPartUri = partFileFor(loopedTrack.id).uri;
+    const orphanPartUri = "file:///mock-docs/GAAN-Downloads/.partials/track-orphan-99.part";
+    const orphanSegUri = "file:///mock-docs/GAAN-Downloads/.partials/track-orphan-99.seg";
+    const legacyCacheUri = "file:///mock-cache/.GAAN-legacy-123.part";
+
+    mockVfs.set(expiredPartUri, makeBytes(16, 1));
+    mockFileMtimes.set(expiredPartUri, Date.now() - PART_MAX_AGE_MS - 60_000);
+    mockVfs.set(loopedPartUri, makeBytes(24, 2));
+    mockFileMtimes.set(loopedPartUri, Date.now());
+    mockVfs.set(orphanPartUri, makeBytes(10, 3));
+    mockVfs.set(orphanSegUri, makeBytes(5, 4));
+    mockVfs.set(legacyCacheUri, makeBytes(12, 5));
+
+    await writeData(
+      "downloads-queue",
+      {
+        [expiredTrack.id]: {
+          track: expiredTrack,
+          partUri: expiredPartUri,
+          phase: "downloading",
+          downloaded: 16,
+          total: 64,
+          recoveryCount: 0,
+          updatedAt: Date.now() - PART_MAX_AGE_MS - 60_000,
+        },
+        [loopedTrack.id]: {
+          track: loopedTrack,
+          partUri: loopedPartUri,
+          phase: "downloading",
+          downloaded: 24,
+          total: 64,
+          recoveryCount: MAX_RECOVERY_ATTEMPTS,
+          updatedAt: Date.now(),
+        },
+      },
+      { silent: true }
+    );
+    resetInMemoryDownloadsForTests();
+
+    await recoverDownloads();
+    await flushPersistedQueueForTests();
+
+    expect(mockVfs.has(orphanPartUri)).toBe(false);
+    expect(mockVfs.has(orphanSegUri)).toBe(false);
+    expect(mockVfs.has(legacyCacheUri)).toBe(false);
+    expect(mockVfs.has(expiredPartUri)).toBe(false);
+    expect(mockResolveStream).not.toHaveBeenCalled();
+
+    const jobs = new Map(getPersistedDownloadJobs().map((j) => [j.track.id, j]));
+    expect(jobs.get(expiredTrack.id)?.phase).toBe("failed");
+    expect(jobs.get(loopedTrack.id)?.phase).toBe("failed");
+    expect(useLibrary.getState().downloads[loopedTrack.id]?.status).toBe("failed");
+    expect(useLibrary.getState().downloads[loopedTrack.id]?.reason).toMatch(/repeatedly/i);
+  });
+
+  test("rejects downloads cleanly when available free disk space is insufficient", async () => {
+    mockDiskSpace.available = 1024;
+    mockResolveStream.mockResolvedValue({
+      url: "https://cdn.example/no-space",
+      mime: "audio/mp4",
+      lufs: null,
+      headers: { "User-Agent": "UA" },
+      itag: 140,
+      clen: 4096,
+    });
+
+    const events: DownloadEvent[] = [];
+    const off = addDownloadListener((e) => events.push(e));
+    enqueueDownload(TRACK);
+
+    for (let i = 0; i < 40 && !events.some((e) => e.type === "failed" || e.type === "done"); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    off();
+
+    expect(mockRecordedRequests).toHaveLength(0);
+    const failedEvt = events.find((e) => e.type === "failed");
+    expect(failedEvt?.reason).toMatch(/not enough storage space/i);
+    expect(getPersistedDownloadJobs()[0]?.phase).toBe("failed");
   });
 });

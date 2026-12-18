@@ -42,10 +42,11 @@ export interface FollowedArtist {
 export interface DownloadItem {
   track: Track;
   path: string | null;
-  status: "queued" | "downloading" | "finalizing" | "done" | "failed";
+  status: "queued" | "downloading" | "paused" | "finalizing" | "done" | "failed";
   progress: number;
   downloaded: number;
   total: number;
+  reason?: string;
 }
 
 export const SINGLE_KEYS = ["liked", "spotify", "replay", "downloads", "local"] as const;

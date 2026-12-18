@@ -8,7 +8,7 @@ export function staleDownloadIds(
   return Object.entries(registry ?? {})
     .filter(([id, item]) => {
       const status = item?.status;
-      return (status === "queued" || status === "downloading") && !live.has(id);
+      return (status === "queued" || status === "downloading" || status === "finalizing") && !live.has(id);
     })
     .map(([id]) => id);
 }
