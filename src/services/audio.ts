@@ -7,6 +7,7 @@
  * 5s playback telemetry into services/stats & store/journal & store/listening.
  */
 import { useEffect, useState } from "react";
+import { AppState, AppStateStatus } from "react-native";
 import { create } from "zustand";
 import { useJournal } from "../store/journal";
 import { useLibrary } from "../store/library";
@@ -128,6 +129,7 @@ const PROGRESS_EVERY_MS = 5000;
 
 let initialized = false;
 let mainDeck: DeckId = "A";
+let appState: AppStateStatus = (AppState.currentState ?? "active") as AppStateStatus;
 const deckPos: Record<DeckId, number> = { A: 0, B: 0 };
 const deckDur: Record<DeckId, number> = { A: 0, B: 0 };
 const deckEnded: Record<DeckId, boolean> = { A: false, B: false };
@@ -931,6 +933,18 @@ export function initAudioEngine(): void {
   applySkipSilence();
   applyEq();
 
+  /* Track AppState so we can gate progress events and refresh position on foreground. */
+  AppState.addEventListener("change", (next: AppStateStatus) => {
+    const prev = appState;
+    appState = next;
+    // When the app returns to the foreground, native progress ticks may have been
+    // missed while backgrounded. Estimate the current position from elapsed time
+    // and push it into the player store so the now playing screen updates.
+    if (prev !== "active" && next === "active") {
+      void refreshPositionOnForeground();
+    }
+  });
+
   const tap = createMediaKeyTap(
     {
       schedule: (fn, ms) => {
@@ -945,6 +959,9 @@ export function initAudioEngine(): void {
   );
 
   subscribeAudioEvent<PlaybackProgressEvent>("onProgress", (ev) => {
+    // Ignore progress ticks while the app is backgrounded — native ticks may be
+    // delayed or dropped, and we don't want stale position updates queued up.
+    if (appState !== "active") return;
     const d = ev.deck;
     if (d !== "A" && d !== "B") return;
     deckPos[d] = ev.position;
@@ -966,6 +983,7 @@ export function initAudioEngine(): void {
       }
     }
     usePlayer.getState()._setTime(ev.position, ev.duration > 0 ? ev.duration : undefined);
+    lastProgressTickMs = nowMs();
     usePlayer.getState()._setBuffering(false);
     if (cur) {
       accumulate(cur.id, ev.position);
@@ -1154,6 +1172,27 @@ export function getMeasuredPositionSec(): number {
   const raw = deckUri[mainDeck] ? deckPos[mainDeck] : fallback;
   return Number.isFinite(raw) && raw > 0 ? raw : 0;
 }
+
+/* When the app returns to the foreground, estimate the current playback position
+ * from elapsed time since the last native tick and push it into the player store.
+ * This ensures the now playing screen / SeekBar updates immediately instead of
+ * showing a frozen position after the app was backgrounded. */
+async function refreshPositionOnForeground(): Promise<void> {
+  const state = usePlayer.getState();
+  const cur = state.queue[state.index] ?? null;
+  if (!cur || !state.playing || state.position <= 0) return;
+  const last = deckPos[mainDeck];
+  if (!Number.isFinite(last) || last <= 0) return;
+  const elapsedSec = (nowMs() - lastProgressTickMs) / 1000;
+  const estimated = Math.min(last + elapsedSec, state.duration || last);
+  usePlayer.getState()._setTime(estimated, state.duration);
+  deckPos[mainDeck] = estimated;
+  updateMediaSession(cur, true, estimated);
+}
+
+/* Timestamp of the last processed onProgress tick, used to estimate position
+ * after the app returns from the background. */
+let lastProgressTickMs = nowMs();
 
 export function engineBoot(): void {
   initAudioEngine();
