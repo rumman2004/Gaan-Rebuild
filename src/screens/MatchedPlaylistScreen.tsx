@@ -155,7 +155,7 @@ export function MatchedPlaylistScreen({
         mark={fromSpotify ? <SpotifyIcon size={22} /> : undefined}
         icon={fromSpotify ? undefined : ListMusic}
         light={fromSpotify ? "#1ed760" : undefined}
-        kind={fromSpotify ? "From Spotify" : "Imported list"}
+        kind={!fromSpotify ? "Imported list" : spotifyId === "liked" ? "Liked on Spotify" : "Spotify playlist"}
         title={name}
         covers={songs.map((s, i) => s.thumb || (states[i]?.state === "matched" ? states[i].track.thumb : undefined))}
         facts={<Text style={styles.factsText}>{factsText}</Text>}

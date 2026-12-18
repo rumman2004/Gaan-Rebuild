@@ -2,7 +2,7 @@
  * GAAN Design-System Primitives for React Native — ported from SOURCE src/components/primitives.tsx.
  * Enforces 44pt min touch targets, safe theme tokens, localart URI resolution, and LinearGradient sleeves.
  */
-import React, { useEffect, useMemo, useRef, type ReactNode } from "react";
+import React, { useEffect, useId, useMemo, useRef, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -18,7 +18,7 @@ import {
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { AlertTriangle, Music2, Play, type LucideIcon } from "lucide-react-native";
-import Svg, { Circle, G, Path, Rect } from "react-native-svg";
+import Svg, { Circle, Defs, G, Path, RadialGradient, Rect, Stop } from "react-native-svg";
 import { RADII, SPACING, TOUCH_TARGET_MIN, useTheme } from "../theme";
 import { resolveArtworkUri } from "../utils/artwork";
 import { SLEEVE_SPECS, sleeveKindFromSrc, type CollectionSleeveKind } from "../utils/libraryCovers";
@@ -33,7 +33,40 @@ export function CollectionSleeveArt({
   radius?: number;
 }) {
   const spec = SLEEVE_SPECS[kind];
+  const uid = useId();
   const iconSize = Math.round(size * 0.45);
+  if (kind === "spotify-liked") {
+    const gradId = `spotifyLikedGlow-${uid.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+    return (
+      <View
+        testID="spotify-liked-sleeve"
+        style={{
+          width: size,
+          height: size,
+          borderRadius: radius,
+          overflow: "hidden",
+          backgroundColor: "#0c120e",
+        }}
+      >
+        <Svg width={size} height={size} viewBox="0 0 240 240">
+          <Defs>
+            <RadialGradient id={gradId} cx="50%" cy="115%" r="100%">
+              <Stop offset="0" stopColor="#1ed760" stopOpacity="0.95" />
+              <Stop offset="0.45" stopColor="#1ed760" stopOpacity="0.3" />
+              <Stop offset="1" stopColor="#1ed760" stopOpacity="0" />
+            </RadialGradient>
+          </Defs>
+          <Rect width={240} height={240} fill="#0c120e" />
+          <Rect width={240} height={240} fill={`url(#${gradId})`} />
+          <Path
+            transform="translate(84 82) scale(3)"
+            fill="#fff"
+            d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"
+          />
+        </Svg>
+      </View>
+    );
+  }
   return (
     <LinearGradient
       colors={[spec.stops[0], spec.stops[1], spec.stops[2]]}
@@ -109,7 +142,12 @@ export function Artwork({
   const imageSource = useMemo(() => (uri ? { uri } : undefined), [uri]);
   if (sleeve) {
     return (
-      <View style={[{ width: size, height: size, borderRadius: radius, overflow: "hidden" }, style]}>
+      <View
+        style={[
+          { width: size, height: size, borderRadius: radius, overflow: "hidden", alignItems: "center", justifyContent: "center" },
+          style,
+        ]}
+      >
         <CollectionSleeveArt kind={sleeve} size={size} radius={radius} />
       </View>
     );

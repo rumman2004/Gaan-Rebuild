@@ -4,13 +4,18 @@ import * as glassEffect from "expo-glass-effect";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { BlurTargetContext } from "../src/components/layout/BlurTargetContext";
 import { FloatingMiniPlayer } from "../src/components/layout/FloatingMiniPlayer";
+import { CollectionSleeveArt } from "../src/components/primitives";
 import { PlayerBar } from "../src/components/PlayerBar";
 import { OnboardingScreen } from "../src/screens/OnboardingScreen";
 import { SettingsScreen } from "../src/screens/SettingsScreen";
+import { SpotifyScreen } from "../src/screens/SpotifyScreen";
+import * as spotifySvc from "../src/services/spotify";
 import { usePlayer } from "../src/store/player";
 import { useSession } from "../src/store/session";
 import { useSettings } from "../src/store/settings";
+import { useSpotify } from "../src/store/spotify";
 import { useUI } from "../src/store/ui";
+import { SPOTIFY_LIKED_COVER, sleeveKindFromSrc } from "../src/utils/libraryCovers";
 
 describe("RNTL Screen & Component Smoke + Interaction Tests", () => {
   beforeEach(() => {
@@ -194,6 +199,51 @@ describe("RNTL Screen & Component Smoke + Interaction Tests", () => {
       if (origVerDesc) Object.defineProperty(Platform, "Version", origVerDesc);
       else Reflect.deleteProperty(Platform, "Version");
       useSettings.setState(prevSettings);
+    }
+  });
+
+  test("SpotifyScreen renders Liked Songs with the green-glow heart sleeve matching desktop", async () => {
+    expect(SPOTIFY_LIKED_COVER).toBe("sleeve://spotify-liked");
+    expect(sleeveKindFromSrc(SPOTIFY_LIKED_COVER)).toBe("spotify-liked");
+
+    const statusSpy = jest
+      .spyOn(spotifySvc, "spotifyStatus")
+      .mockResolvedValue({ connected: true, name: "Rumman" });
+    const playlistsData = [
+      { id: "liked", name: "Liked Songs" },
+      { id: "pl-1", name: "Roadtrip", owner: "Alex", thumb: "https://i.scdn.co/image/p1" },
+    ];
+    const playlistsSpy = jest.spyOn(spotifySvc, "spotifyPlaylists").mockResolvedValue(playlistsData);
+    const prevState = useSpotify.getState();
+
+    await act(async () => {
+      useSpotify.setState({
+        status: { connected: true, name: "Rumman" },
+        playlists: playlistsData,
+        connecting: false,
+      });
+    });
+
+    const rendered = await render(<SpotifyScreen />);
+    try {
+      expect(screen.getAllByText("Liked Songs").length).toBeGreaterThan(0);
+      expect(screen.getByText("Liked on Spotify")).toBeTruthy();
+      expect(screen.getAllByText("Roadtrip").length).toBeGreaterThan(0);
+      expect(screen.getByTestId("spotify-liked-sleeve")).toBeTruthy();
+      expect(screen.queryByText("Reconnect Spotify")).toBeNull();
+
+      const direct = await render(<CollectionSleeveArt kind="spotify-liked" size={120} radius={12} />);
+      expect(direct.getByTestId("spotify-liked-sleeve")).toBeTruthy();
+      await direct.unmount();
+    } finally {
+      await rendered.unmount();
+      statusSpy.mockRestore();
+      playlistsSpy.mockRestore();
+      useSpotify.setState({
+        status: prevState.status,
+        playlists: prevState.playlists,
+        connecting: prevState.connecting,
+      });
     }
   });
 });

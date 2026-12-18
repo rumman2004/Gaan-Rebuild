@@ -21,7 +21,17 @@ import {
 } from "../utils/accountValidators";
 import { OAUTH_REDIRECT, SUPABASE_ANON_KEY, SUPABASE_URL, syntheticEmail } from "../utils/config";
 import { deleteSecret, getSecret, setSecret } from "./secure";
-import { newDeviceId, readData, readDataSync, writeData } from "./storage";
+import { moveGuestSpotify } from "./spotify";
+import { changeOwner, currentOwner, newDeviceId, readData, readDataSync, serializeData, writeData } from "./storage";
+
+async function transitionAccountOwner(userId: string, isNewAccount: boolean): Promise<void> {
+  await serializeData(async () => {
+    const previous = currentOwner();
+    const migrateGuest = previous === "guest" && isNewAccount;
+    await changeOwner(userId, migrateGuest);
+    if (migrateGuest) await moveGuestSpotify(userId);
+  });
+}
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -421,6 +431,7 @@ export async function signUp(username: string, password: string, displayName: st
   }
   currentSession = data.session;
   await persistSession(data.session);
+  await transitionAccountOwner(userId, true);
   const profile = await accountProfile(userId, { username: clean });
   await claimDisplayName(userId, name);
   return { mode: profile.mode, userId, username: clean, displayName: name, freshInstall: false, isNewAccount: true };
@@ -437,6 +448,7 @@ export async function signIn(username: string, password: string): Promise<Sessio
   currentSession = data.session;
   await persistSession(data.session);
   const userId = data.user.id;
+  await transitionAccountOwner(userId, false);
   const profile = await accountProfile(userId, { username: clean });
   return { mode: profile.mode, userId, username: profile.username ?? clean, freshInstall: false, isNewAccount: false };
 }
@@ -625,10 +637,12 @@ export async function finishGoogleSignIn(code: string): Promise<SessionInfo> {
         [...normalizeDisplayName(String(meta.full_name ?? meta.name ?? ""))].slice(0, DISPLAY_NAME_MAX).join("")
       );
       const suggested = carriedName ?? (fromGoogle || undefined);
+      await transitionAccountOwner(userId, true);
       const profile = await accountProfile(userId, { username, pendingUsername: true, suggestedDisplayName: suggested });
       info = { mode: profile.mode, userId, username, freshInstall: false, needsUsername: true, isNewAccount: true };
     } else {
       username = existing.username;
+      await transitionAccountOwner(userId, false);
       const profile = await accountProfile(userId, { username });
       info = { mode: profile.mode, userId, username, freshInstall: false, isNewAccount: false };
     }
@@ -679,6 +693,7 @@ export async function continueAsGuest(displayName?: string): Promise<SessionInfo
   if (problem) throw new Error(problem);
   currentSession = null;
   await persistSession(null);
+  await serializeData(() => changeOwner("guest", false));
   const was = readProfile();
   const kept = was?.mode === "guest" ? was.displayName : (carriedName ?? undefined);
   const profile = await writeProfile({
@@ -716,6 +731,7 @@ export async function signOut(): Promise<SessionInfo> {
   currentSession = null;
   await persistSession(null);
   await writeData("profile", null);
+  await serializeData(() => changeOwner("guest", false));
   emitAuthChanged();
   return { mode: null, userId: null, username: null, freshInstall: false };
 }

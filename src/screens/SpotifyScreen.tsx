@@ -13,6 +13,7 @@ import { connectSpotifyFlow, spotifyUrl, useSpotify } from "../store/spotify";
 import { useUI } from "../store/ui";
 import { useTheme } from "../theme";
 import { plural } from "../utils/format";
+import { SPOTIFY_LIKED_COVER } from "../utils/libraryCovers";
 
 export function SpotifyScreen() {
   const theme = useTheme();
@@ -90,7 +91,7 @@ export function SpotifyScreen() {
         light="#1ed760"
         kind={status.name ? `Connected as ${status.name}` : "Connected"}
         title="Spotify"
-        covers={playlists.map((p) => p.thumb)}
+        covers={playlists.filter((p) => p.id !== "liked").map((p) => p.thumb)}
         facts={
           <Text style={styles.factsText}>
             {plural(playlists.length, "playlist", "playlists")} matched to YouTube Music
@@ -113,7 +114,7 @@ export function SpotifyScreen() {
               <CoverStack
                 key={p.id}
                 size={cardSize}
-                covers={[p.thumb]}
+                covers={[isLiked ? SPOTIFY_LIKED_COVER : p.thumb]}
                 title={p.name}
                 subtitle={isLiked ? "Liked on Spotify" : p.owner ? `By ${p.owner}` : "Playlist"}
                 fallback={ListMusic}

@@ -4,6 +4,7 @@
  */
 import { AppState } from "react-native";
 import { create } from "zustand";
+import * as auth from "../services/auth";
 import * as spotifySvc from "../services/spotify";
 import type { SpotifyPlaylistInfo, SpotifyStatus } from "../types";
 import { useUI } from "./ui";
@@ -60,6 +61,8 @@ export const useSpotify = create<SpotifyState>((set, get) => ({
 export function watchSpotify(): () => void {
   let last = 0;
   let active = true;
+  const initSession = auth.sessionInfoSync();
+  let lastOwnerKey = `${initSession.mode ?? ""}:${initSession.userId ?? ""}`;
   const reread = (): void => {
     if (!active) return;
     if (Date.now() - last < 15_000) return;
@@ -70,6 +73,13 @@ export function watchSpotify(): () => void {
     if (useSpotify.getState().status.connected) reread();
   };
   reread();
+  const offAuth = auth.onAuthChanged((info) => {
+    const key = `${info.mode ?? ""}:${info.userId ?? ""}`;
+    if (key === lastOwnerKey) return;
+    lastOwnerKey = key;
+    last = 0;
+    void useSpotify.getState().refresh().catch(() => undefined);
+  });
   const sub = AppState.addEventListener("change", (next) => {
     active = next === "active";
     if (next === "active") whenConnected();
@@ -80,6 +90,7 @@ export function watchSpotify(): () => void {
   }, 5 * 60_000);
   return () => {
     active = false;
+    offAuth();
     sub.remove();
     clearInterval(timer);
   };
