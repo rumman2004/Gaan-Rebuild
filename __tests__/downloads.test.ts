@@ -4,7 +4,7 @@
  */
 import React from "react";
 import { AppState, type AppStateStatus } from "react-native";
-import { render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
 import { DownloadBadge } from "../src/components/TrackList";
 import { DownloadsScreen } from "../src/screens/DownloadsScreen";
 import * as audioBridge from "../src/services/audioBridge";
@@ -19,14 +19,21 @@ import {
   PART_MAX_AGE_MS,
   partFileFor,
   pauseDownload,
+  queueSnapshot,
   resetDownloads,
   resetInMemoryDownloadsForTests,
   resumeDownload,
   type DownloadEvent,
 } from "../src/services/downloads";
-import { listenForDownloadProgress, recoverDownloads } from "../src/services/downloadsOrchestrator";
+import {
+  isDownloaded,
+  listenForDownloadProgress,
+  recoverDownloads,
+  startDownload,
+} from "../src/services/downloadsOrchestrator";
 import { writeData } from "../src/services/storage";
 import { useLibrary } from "../src/store/library";
+import { usePlayer } from "../src/store/player";
 import type { Track } from "../src/types";
 
 type MockDownloadHandler = (opts: {
@@ -1363,6 +1370,163 @@ describe("offline downloads resume & header handling", () => {
       expect(attemptCount).toBe(1);
     } finally {
       (AppState as { currentState: string | null | undefined }).currentState = prevState;
+    }
+  });
+
+  test("queueSnapshot returns unique entries when more tracks are queued than concurrency cap", async () => {
+    const tracks: Track[] = [1, 2, 3, 4].map((n) => ({
+      ...TRACK,
+      id: `vid-snap-${n}`,
+      title: `Song ${n}`,
+    }));
+    const resolvers: (() => void)[] = [];
+    mockResolveStream.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(() =>
+            resolve({
+              url: "https://cdn.example/snap",
+              mime: "audio/mp4",
+              lufs: null,
+              headers: { "User-Agent": "UA" },
+              itag: 140,
+              clen: 16,
+            })
+          );
+        })
+    );
+    mockDownloadState.handler = async ({ onProgress }) => {
+      const payload = makeBytes(16, 1);
+      onProgress?.({ bytesWritten: 16, totalBytes: 16 });
+      return payload;
+    };
+
+    for (const t of tracks) enqueueDownload(t);
+
+    const snap = queueSnapshot();
+    const ids = snap.map((r) => r.id);
+    // Tracks 1..2 are awaiting stream resolution; tracks 3..4 sit in BOTH `queue` and `state`.
+    // Deduplication ensures exact count 4 (never 6) with zero duplicate track ids.
+    expect(ids).toHaveLength(4);
+    expect(new Set(ids).size).toBe(4);
+
+    while (resolvers.length > 0) {
+      resolvers.shift()!();
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  });
+
+  test("deletes completed service state so removing saved file allows real re-download", async () => {
+    const payload = makeBytes(64, 5);
+    mockResolveStream.mockResolvedValue({
+      url: "https://cdn.example/redownload",
+      mime: "audio/mp4",
+      lufs: null,
+      headers: { "User-Agent": "UA" },
+      itag: 140,
+      clen: payload.byteLength,
+    });
+    mockDownloadState.handler = async ({ onProgress }) => {
+      onProgress?.({ bytesWritten: payload.byteLength, totalBytes: payload.byteLength });
+      return payload;
+    };
+
+    const offOrch = listenForDownloadProgress();
+    await new Promise((r) => setTimeout(r, 15));
+
+    await startDownload(TRACK);
+    for (let i = 0; i < 40 && useLibrary.getState().downloads[TRACK.id]?.status !== "done"; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    const firstPath = useLibrary.getState().downloads[TRACK.id]?.path;
+    expect(firstPath).toBeTruthy();
+    expect(mockVfs.has(firstPath!)).toBe(true);
+    expect(isDownloaded(TRACK.id)).toBe(true);
+    // Completed entry was removed from active & persisted download queue (matching Desktop).
+    expect(queueSnapshot().find((r) => r.id === TRACK.id)).toBeUndefined();
+    expect(getPersistedDownloadJobs().find((j) => j.track.id === TRACK.id)).toBeUndefined();
+
+    // User deletes the file from disk externally.
+    mockVfs.delete(firstPath!);
+    expect(isDownloaded(TRACK.id)).toBe(false);
+
+    // Re-downloading starts a real download instead of hitting a stale completed state.
+    await startDownload(TRACK);
+    for (let i = 0; i < 40 && useLibrary.getState().downloads[TRACK.id]?.status !== "done"; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    offOrch();
+
+    const secondPath = useLibrary.getState().downloads[TRACK.id]?.path;
+    expect(secondPath).toBeTruthy();
+    expect(mockVfs.has(secondPath!)).toBe(true);
+    expect(mockRecordedRequests).toHaveLength(2);
+  });
+
+  test("failed downloads stay stopped with reason and Retry failed triggers startDownload immediately", async () => {
+    jest.useFakeTimers();
+    const full = makeBytes(48, 3);
+    mockResolveStream.mockResolvedValue({
+      url: "https://cdn.example/retry-test",
+      mime: "audio/mp4",
+      lufs: null,
+      headers: { "User-Agent": "UA" },
+      itag: 140,
+      clen: full.byteLength,
+    });
+
+    let succeed = false;
+    let calls = 0;
+    mockDownloadState.handler = async ({ onProgress }) => {
+      calls += 1;
+      if (!succeed) throw new Error("network timeout");
+      onProgress?.({ bytesWritten: full.byteLength, totalBytes: full.byteLength });
+      return full;
+    };
+
+    const offOrch = listenForDownloadProgress();
+    await jest.advanceTimersByTimeAsync(20);
+
+    await startDownload(TRACK);
+    await jest.advanceTimersByTimeAsync(16_000);
+
+    // After 4 bounded attempts, it stops in failed state and never auto-requeues.
+    expect(calls).toBe(4);
+    expect(isDownloading(TRACK.id)).toBe(false);
+    expect(useLibrary.getState().downloads[TRACK.id]?.status).toBe("failed");
+    expect(useLibrary.getState().downloads[TRACK.id]?.reason).toBe("network timeout");
+
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(calls).toBe(4);
+
+    // Render DownloadsScreen, verify error reason is shown, and press "Retry failed (1)".
+    await render(React.createElement(DownloadsScreen));
+    expect(screen.getByText("network timeout")).toBeTruthy();
+    succeed = true;
+    fireEvent.press(screen.getByText("Retry failed (1)"));
+
+    await jest.advanceTimersByTimeAsync(100);
+    offOrch();
+
+    expect(calls).toBe(5);
+    expect(useLibrary.getState().downloads[TRACK.id]?.status).toBe("done");
+    const savedPath = useLibrary.getState().downloads[TRACK.id]!.path!;
+
+    // Verify DownloadsScreen plays saved file offline by passing localPath.
+    const playQueueSpy = jest.fn();
+    const prevPlayQueue = usePlayer.getState().playQueue;
+    usePlayer.setState({ playQueue: playQueueSpy } as never);
+    try {
+      await render(React.createElement(DownloadsScreen));
+      fireEvent.press(screen.getByText("Play"));
+      expect(playQueueSpy).toHaveBeenCalledWith(
+        [expect.objectContaining({ id: TRACK.id, localPath: savedPath })],
+        0,
+        "__downloads__"
+      );
+    } finally {
+      usePlayer.setState({ playQueue: prevPlayQueue } as never);
     }
   });
 });

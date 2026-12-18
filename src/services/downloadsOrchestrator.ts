@@ -17,42 +17,43 @@ const DOWNLOAD_MAX_KBPS: Record<DownloadQuality, number | undefined> = {
   lossless: undefined,
 };
 
+export function downloadedFileExists(item: DownloadItem | undefined): boolean {
+  if (!item || item.status !== "done" || !item.path) return false;
+  try {
+    return new File(item.path).exists;
+  } catch {
+    return false;
+  }
+}
+
 export function getDownload(id: string): DownloadItem | undefined {
   return useLibrary.getState().downloads[id];
 }
 
 export function isDownloaded(id: string): boolean {
-  return useLibrary.getState().downloads[id]?.status === "done";
+  return downloadedFileExists(useLibrary.getState().downloads[id]);
 }
 
-export async function startDownload(track: Track, dirOverride?: string): Promise<void> {
+export async function startDownload(
+  track: Track,
+  dirOverride?: string,
+  options?: { force?: boolean }
+): Promise<void> {
   const lib = useLibrary.getState();
   const existing = lib.downloads[track.id];
   if (existing?.status === "downloading" || existing?.status === "queued" || existing?.status === "finalizing") return;
-  if (existing?.status === "done") {
-    useUI.getState().toast("Already downloaded — see Downloads", "info");
-    return;
-  }
-
-  // If the download service already has this track as completed, sync the
-  // library store without re-downloading (idempotent across app restart).
-  const svcSnapshot = dlSvc.queueSnapshot();
-  const svcRow = svcSnapshot.find((r) => r.id === track.id);
-  if (svcRow?.phase === "completed") {
-    lib.setDownload(track.id, {
-      track,
-      path: existing?.path ?? null,
-      status: "done",
-      progress: 1,
-      downloaded: svcRow.downloaded ?? 0,
-      total: svcRow.total ?? 0,
-    });
-    return;
+  if (!options?.force && existing?.status === "done") {
+    if (downloadedFileExists(existing)) {
+      useUI.getState().toast("Already downloaded — see Downloads", "info");
+      return;
+    }
+    // Saved file was deleted externally; remove the stale done entry and re-download.
+    lib.removeDownload(track.id);
   }
 
   lib.setDownload(track.id, {
     track,
-    path: existing?.path ?? null,
+    path: options?.force || existing?.status === "done" ? null : (existing?.path ?? null),
     status: "queued",
     progress: 0,
     downloaded: 0,
@@ -326,8 +327,10 @@ export function downloadAll(tracks: Track[], what: string): void {
   const fresh = tracks.filter((t) => {
     if (seen.has(t.id) || t.localPath || t.id.startsWith("local:")) return false;
     seen.add(t.id);
-    const status = lib.downloads[t.id]?.status;
-    return status !== "done" && status !== "downloading" && status !== "queued";
+    const dl = lib.downloads[t.id];
+    const status = dl?.status;
+    if (status === "downloading" || status === "queued" || status === "finalizing") return false;
+    return !downloadedFileExists(dl);
   });
   const ui = useUI.getState();
   if (!fresh.length) {

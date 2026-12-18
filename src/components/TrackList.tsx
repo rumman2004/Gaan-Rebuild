@@ -5,7 +5,7 @@
  */
 import React, { Fragment } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
-import { AlertCircle, Check, Heart, MoreHorizontal, Play } from "lucide-react-native";
+import { AlertCircle, Check, Clock3, Heart, MoreHorizontal, Play } from "lucide-react-native";
 import { trackMenuItems } from "../services/actions";
 import { useLibrary } from "../store/library";
 import { usePlayer } from "../store/player";
@@ -19,10 +19,17 @@ export function DownloadBadge({ id }: { id: string }) {
   const theme = useTheme();
   const dl = useLibrary((s) => s.downloads[id]);
   if (!dl) return null;
-  if (dl.status === "downloading" || dl.status === "queued") {
+  if (dl.status === "downloading" || dl.status === "queued" || dl.status === "finalizing") {
     return (
       <View style={styles.badgeSlot}>
         <ActivityIndicator size="small" color={theme.inkHi} />
+      </View>
+    );
+  }
+  if (dl.status === "paused") {
+    return (
+      <View style={styles.badgeSlot}>
+        <Clock3 size={15} color={theme.inkDim} />
       </View>
     );
   }

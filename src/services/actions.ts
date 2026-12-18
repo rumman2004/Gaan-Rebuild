@@ -27,7 +27,7 @@ import { useUI, type MenuItem } from "../store/ui";
 import type { BrowseItem, SearchFilter, SearchPageResult, Track } from "../types";
 import { addSongsToPlaylists, newPlaylistWith } from "../utils/devicePlaylists";
 import { plural, shortTitle } from "../utils/format";
-import { downloadAll, shareDownloadedFile, startDownload } from "./downloadsOrchestrator";
+import { downloadAll, downloadedFileExists, shareDownloadedFile, startDownload } from "./downloadsOrchestrator";
 import { getAlbum, getPlaylist, searchPage } from "./musicService";
 import { youtubeAlbumLink, youtubePlaylistLink } from "./playlistShare";
 
@@ -102,13 +102,13 @@ export function trackMenuItems(track: Track): MenuItem[] {
   const lib = useLibrary.getState();
   const liked = lib.isLiked(track.id);
   const dl = lib.downloads[track.id];
-  const done = dl?.status === "done";
+  const done = downloadedFileExists(dl);
 
   const items: MenuItem[] = [
     {
       label: "Play now",
       icon: Play,
-      action: () => usePlayer.getState().playTrack(track),
+      action: () => usePlayer.getState().playTrack(done && dl?.path ? { ...track, localPath: dl.path } : track),
     },
     {
       label: "Play next",
@@ -356,7 +356,7 @@ export function downloadMenuItems(track: Track, path: string | null): MenuItem[]
     {
       label: "Retry download",
       icon: RotateCcw,
-      action: () => void startDownload(track),
+      action: () => void startDownload(track, undefined, { force: true }),
     },
   ];
 }

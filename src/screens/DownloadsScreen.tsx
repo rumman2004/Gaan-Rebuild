@@ -19,7 +19,7 @@ import { CollectionHero } from "../components/CollectionHero";
 import { Artwork, Btn, EmptyState, EqBars } from "../components/primitives";
 import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import { downloadMenuItems } from "../services/actions";
-import { cancelDownload, startDownload } from "../services/downloadsOrchestrator";
+import { cancelDownload, downloadedFileExists, resumeDownload, startDownload } from "../services/downloadsOrchestrator";
 import { useLibrary, type DownloadItem } from "../store/library";
 import { usePlayer } from "../store/player";
 import { useUI } from "../store/ui";
@@ -41,11 +41,17 @@ export function DownloadsScreen() {
   const doneItems = useMemo(() => items.filter((d) => d.status === "done"), [items]);
   const failedItems = useMemo(() => items.filter((d) => d.status === "failed"), [items]);
   const activeCount = useMemo(
-    () => items.filter((d) => d.status === "downloading" || d.status === "queued").length,
+    () => items.filter((d) => d.status === "downloading" || d.status === "queued" || d.status === "finalizing").length,
     [items]
   );
 
-  const playableTracks = useMemo(() => doneItems.map((d) => d.track), [doneItems]);
+  const playableTracks = useMemo(
+    () =>
+      doneItems.map((d) =>
+        downloadedFileExists(d) && d.path ? { ...d.track, localPath: d.path } : d.track
+      ),
+    [doneItems]
+  );
   const facts = collectionFacts(playableTracks);
 
   const play = (shuffle: boolean) => {
@@ -106,7 +112,7 @@ export function DownloadsScreen() {
           />
         ) : (
           items.map((item: DownloadItem) => {
-            const busy = item.status === "downloading" || item.status === "queued";
+            const busy = item.status === "downloading" || item.status === "queued" || item.status === "finalizing";
             const isDone = item.status === "done";
             const isCurrent = isDone && currentId === item.track.id;
             const playIdx = playableTracks.findIndex((t) => t.id === item.track.id);
@@ -160,16 +166,31 @@ export function DownloadsScreen() {
                         </Text>
                       </>
                     )}
+                    {item.status === "finalizing" && (
+                      <>
+                        <Text style={{ fontSize: 12, fontWeight: "600", color: theme.accent }}>
+                          Finalizing · {pct}%
+                        </Text>
+                      </>
+                    )}
                     {item.status === "queued" && (
                       <>
                         <Clock3 size={12} color={theme.inkDim} />
                         <Text style={{ fontSize: 12, color: theme.inkDim }}>Queued</Text>
                       </>
                     )}
+                    {item.status === "paused" && (
+                      <>
+                        <Clock3 size={12} color={theme.inkDim} />
+                        <Text style={{ fontSize: 12, color: theme.inkDim }}>Paused · {pct}%</Text>
+                      </>
+                    )}
                     {item.status === "failed" && (
                       <>
                         <AlertCircle size={12} color={theme.destructiveRed} />
-                        <Text style={{ fontSize: 12, color: theme.destructiveRed }}>Couldn&apos;t download</Text>
+                        <Text style={{ fontSize: 12, color: theme.destructiveRed, flex: 1 }} numberOfLines={2}>
+                          {item.reason || "Couldn't download"}
+                        </Text>
                       </>
                     )}
                     {item.status === "done" && (
@@ -181,8 +202,24 @@ export function DownloadsScreen() {
                   </View>
                 </View>
 
+                {item.status === "paused" && (
+                  <Pressable
+                    onPress={() => resumeDownload(item.track.id)}
+                    hitSlop={6}
+                    style={styles.iconBtn}
+                    accessibilityLabel="Resume download"
+                  >
+                    <Play size={18} color={theme.inkHi} />
+                  </Pressable>
+                )}
+
                 {item.status === "failed" && (
-                  <Pressable onPress={() => void startDownload(item.track)} hitSlop={6} style={styles.iconBtn}>
+                  <Pressable
+                    onPress={() => void startDownload(item.track)}
+                    hitSlop={6}
+                    style={styles.iconBtn}
+                    accessibilityLabel="Retry download"
+                  >
                     <RotateCcw size={18} color={theme.inkHi} />
                   </Pressable>
                 )}
@@ -202,8 +239,11 @@ export function DownloadsScreen() {
 
                 <Pressable
                   onPress={() => {
-                    if (busy) cancelDownload(item.track.id);
-                    else removeDownload(item.track.id);
+                    if (busy || item.status === "paused" || item.status === "failed") {
+                      cancelDownload(item.track.id);
+                    } else {
+                      removeDownload(item.track.id);
+                    }
                   }}
                   hitSlop={6}
                   style={styles.iconBtn}

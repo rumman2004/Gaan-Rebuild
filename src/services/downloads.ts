@@ -200,14 +200,21 @@ export function isDownloading(id: string): boolean {
 
 export function queueSnapshot(): { id: string; phase: string; downloaded?: number; total?: number; reason?: string }[] {
   const out: { id: string; phase: string; downloaded?: number; total?: number; reason?: string }[] = [];
-  for (const q of queue) out.push({ id: q.track.id, phase: "queued" });
+  const seen = new Set<string>();
   for (const [id, st] of state) {
+    if (seen.has(id)) continue;
+    seen.add(id);
     if (st.phase === "queued") out.push({ id, phase: "queued" });
     else if (st.phase === "downloading") out.push({ id, phase: "downloading", downloaded: st.downloaded, total: st.total });
     else if (st.phase === "paused") out.push({ id, phase: "paused", downloaded: st.downloaded, total: st.total });
     else if (st.phase === "finalizing") out.push({ id, phase: "finalizing", downloaded: st.downloaded, total: st.total });
     else if (st.phase === "completed") out.push({ id, phase: "completed" });
     else out.push({ id, phase: "failed", reason: st.reason });
+  }
+  for (const q of queue) {
+    if (seen.has(q.track.id)) continue;
+    seen.add(q.track.id);
+    out.push({ id: q.track.id, phase: "queued" });
   }
   return out;
 }
@@ -464,11 +471,6 @@ export function enqueueDownload(
 ): "queued" {
   if (resetTask) throw new Error("Downloads reset in progress");
   if (isDownloading(track.id)) throw new Error("Already downloading this track");
-  const existing = state.get(track.id);
-  if (existing?.phase === "completed") {
-    emit({ type: "queued", id: track.id });
-    return "queued";
-  }
   ensurePersistedLoadedSync();
   pausedIds.delete(track.id);
   const prev = persistedJobs.get(track.id);
@@ -1223,26 +1225,10 @@ async function runDownload(
         .catch(() => undefined);
     }
 
-    state.set(track.id, { phase: "completed", path: dest.uri });
-    upsertPersistedJob(
-      track.id,
-      {
-        track,
-        dir: dirOverride,
-        maxKbps,
-        exportCompat: exportCompat === true,
-        partUri: stablePart.uri,
-        phase: "completed",
-        downloaded: finalSize,
-        total: finalSize,
-        itag: currentStream?.itag,
-        clen: currentStream?.clen,
-        mime: currentStream?.mime,
-        recoveryCount,
-        updatedAt: Date.now(),
-      },
-      true
-    );
+    // Mirror Desktop electron/downloads.ts: remove completed state once the finished file is saved
+    // so re-downloading after file deletion runs cleanly instead of hitting a stale completed state.
+    state.delete(track.id);
+    deletePersistedJob(track.id);
     emit({ type: "done", id: track.id, path: dest.uri, downloaded: finalSize, total: finalSize });
   } catch (err) {
     // Keep the part file on pause or failure so the download can be resumed later.
