@@ -20,7 +20,7 @@ import * as auth from "../services/auth";
 import { errorMessage } from "../store/spotify";
 import { useSession, shownName } from "../store/session";
 import { useUI } from "../store/ui";
-import { RADII, TOUCH_TARGET_MIN, useTheme } from "../theme";
+import { RADII, SHADOWS, TOUCH_TARGET_MIN, useTheme } from "../theme";
 import {
   DISPLAY_NAME_MAX,
   displayNameProblem,
@@ -31,6 +31,7 @@ import {
   usernameTypable,
   type UsernameAvailability,
 } from "../utils/accountValidators";
+import { AuthDivider, AuthErrorBanner, GoogleContinueButton } from "./AuthShared";
 import { Btn } from "./primitives";
 
 export function GuestDeleteModal({
@@ -287,7 +288,7 @@ export function AccountModals() {
                   placeholder="What people see in rooms"
                   placeholderTextColor={theme.inkFaint}
                   editable={!busy}
-                  style={[styles.input, { backgroundColor: theme.elevated, borderColor: theme.hairlineColor, color: theme.inkHi }]}
+                  style={[styles.input, { backgroundColor: theme.elevated, borderColor: theme.hairlineStrongColor, color: theme.inkHi }]}
                 />
               </View>
             )}
@@ -305,10 +306,10 @@ export function AccountModals() {
                     placeholder="Display name"
                     placeholderTextColor={theme.inkFaint}
                     editable={!busy}
-                    style={[styles.input, { backgroundColor: theme.elevated, borderColor: theme.hairlineColor, color: theme.inkHi }]}
+                    style={[styles.input, { backgroundColor: theme.elevated, borderColor: theme.hairlineStrongColor, color: theme.inkHi }]}
                   />
                 </View>
-                {!!error && <Text style={[styles.errText, { color: theme.destructiveRed }]}>{error}</Text>}
+                {!!error && <AuthErrorBanner message={error} />}
                 <Btn variant="primary" loading={busy} onPress={() => void saveProfileName()}>
                   Save name
                 </Btn>
@@ -337,14 +338,14 @@ export function AccountModals() {
                     autoCapitalize="none"
                     autoCorrect={false}
                     editable={!busy}
-                    style={[styles.input, { backgroundColor: theme.elevated, borderColor: theme.hairlineColor, color: theme.inkHi }]}
+                    style={[styles.input, { backgroundColor: theme.elevated, borderColor: theme.hairlineStrongColor, color: theme.inkHi }]}
                   />
                 </View>
 
                 {(mode === "signin" || mode === "signup") && (
                   <View style={{ gap: 4 }}>
                     <Text style={[styles.label, { color: theme.inkDim }]}>Password</Text>
-                    <View style={[styles.passRow, { backgroundColor: theme.elevated, borderColor: theme.hairlineColor }]}>
+                    <View style={[styles.passRow, { backgroundColor: theme.elevated, borderColor: theme.hairlineStrongColor }]}>
                       <TextInput
                         value={password}
                         onChangeText={setPassword}
@@ -373,27 +374,27 @@ export function AccountModals() {
                       secureTextEntry={!showPass}
                       autoCapitalize="none"
                       editable={!busy}
-                      style={[styles.input, { backgroundColor: theme.elevated, borderColor: theme.hairlineColor, color: theme.inkHi }]}
+                      style={[styles.input, { backgroundColor: theme.elevated, borderColor: theme.hairlineStrongColor, color: theme.inkHi }]}
                     />
                   </View>
                 )}
 
-                {!!error && <Text style={[styles.errText, { color: theme.destructiveRed }]}>{error}</Text>}
+                {!!error && <AuthErrorBanner message={error} />}
 
                 <View style={{ gap: 10, marginTop: 4 }}>
                   {mode === "signup" && (
-                    <Btn variant="primary" loading={busy} onPress={() => void submitSignUp()}>
+                    <Btn variant="primary" size="lg" loading={busy} onPress={() => void submitSignUp()}>
                       Create account
                     </Btn>
                   )}
                   {mode === "signin" && (
-                    <Btn variant="primary" loading={busy} onPress={() => void submitSignIn()}>
+                    <Btn variant="primary" size="lg" loading={busy} onPress={() => void submitSignIn()}>
                       Sign in
                     </Btn>
                   )}
                   {mode === "username" && (
                     <>
-                      <Btn variant="primary" loading={busy} onPress={() => void submitUsername()}>
+                      <Btn variant="primary" size="lg" loading={busy} onPress={() => void submitUsername()}>
                         Continue
                       </Btn>
                       <Btn
@@ -412,9 +413,8 @@ export function AccountModals() {
                   )}
                   {(mode === "signin" || mode === "signup") && (
                     <>
-                      <Btn variant="glass" disabled={busy} onPress={() => void submitGoogle()}>
-                        Continue with Google
-                      </Btn>
+                      <AuthDivider label="or" />
+                      <GoogleContinueButton onPress={() => void submitGoogle()} disabled={busy} />
                       <Pressable
                         onPress={() => useUI.getState().openAccountModal(mode === "signin" ? "signup" : "signin")}
                         style={styles.switchLink}
@@ -447,8 +447,9 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 420,
     borderRadius: RADII.xl,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: 20,
+    borderWidth: 1,
+    padding: 22,
+    ...SHADOWS.lg,
   },
   headerRow: {
     flexDirection: "row",
@@ -500,16 +501,16 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   input: {
-    minHeight: 46,
+    minHeight: 48,
     borderRadius: RADII.md,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     paddingHorizontal: 14,
     fontSize: 15,
   },
   passRow: {
-    minHeight: 46,
+    minHeight: 48,
     borderRadius: RADII.md,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     paddingLeft: 14,
@@ -525,10 +526,6 @@ const styles = StyleSheet.create({
     minHeight: TOUCH_TARGET_MIN,
     alignItems: "center",
     justifyContent: "center",
-  },
-  errText: {
-    fontSize: 13,
-    fontWeight: "600",
   },
   switchLink: {
     minHeight: TOUCH_TARGET_MIN,

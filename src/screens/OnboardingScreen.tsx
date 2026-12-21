@@ -18,15 +18,11 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   ArrowLeft,
-  ArrowRight,
   Check,
   Eye,
   EyeOff,
-  Globe,
-  HardDrive,
-  LogIn,
-  UserPlus,
 } from "lucide-react-native";
+import { AuthDivider, AuthErrorBanner, GoogleContinueButton } from "../components/AuthShared";
 import { BrandLogo, BrandWordmark } from "../components/BrandMark";
 import { CoverDrum } from "../components/CoverDrum";
 import { Btn } from "../components/primitives";
@@ -93,7 +89,7 @@ function Field({
         <Text style={[styles.fieldLabel, { color: theme.inkDim }]}>{label}</Text>
         {!!status && <Text style={{ fontSize: 12, fontWeight: "600", color: statusColor }}>{status}</Text>}
       </View>
-      <View style={[styles.inputWrap, { backgroundColor: theme.elevated, borderColor: theme.hairlineColor }]}>
+      <View style={[styles.inputWrap, { backgroundColor: theme.elevated, borderColor: theme.hairlineStrongColor }]}>
         <TextInput
           value={value}
           onChangeText={onChangeText}
@@ -284,34 +280,6 @@ export function OnboardingScreen({ initial = "choose" }: { initial?: OnboardingS
     }
   };
 
-  const way = (
-    icon: React.ReactNode,
-    title: string,
-    note: string,
-    onPress: () => void,
-    main = false
-  ) => (
-    <Pressable
-      onPress={onPress}
-      disabled={busy}
-      style={({ pressed }) => [
-        styles.wayCard,
-        {
-          backgroundColor: main ? "rgba(255,255,255,0.12)" : theme.panel,
-          borderColor: main ? theme.hairlineStrongColor : theme.hairlineColor,
-          opacity: pressed ? 0.78 : 1,
-        },
-      ]}
-    >
-      <View style={[styles.wayIcon, { backgroundColor: main ? "#ffffff" : theme.elevated }]}>{icon}</View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={{ fontSize: 15.5, fontWeight: "700", color: theme.inkHi }}>{title}</Text>
-        <Text style={{ fontSize: 12.5, color: theme.inkDim, marginTop: 2 }}>{note}</Text>
-      </View>
-      <ArrowRight size={18} color={theme.inkFaint} />
-    </Pressable>
-  );
-
   return (
     <View style={[styles.root, { backgroundColor: theme.base }]}>
       <CoverDrum turn={turn} busy={screen === "restoring"} />
@@ -320,34 +288,81 @@ export function OnboardingScreen({ initial = "choose" }: { initial?: OnboardingS
         <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
           <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
             <View style={styles.brandLockup}>
-              <BrandLogo size={38} />
-              <BrandWordmark height={24} />
+              <BrandLogo size={36} />
+              <BrandWordmark height={22} />
             </View>
 
             {screen === "choose" && (
-              <View style={styles.stepBox}>
-                <Text style={[styles.heroTitle, { color: theme.inkHi }]}>Stream what&apos;s new.{"\n"}Keep what&apos;s yours.</Text>
-                <Text style={[styles.lede, { color: theme.inkDim }]}>
-                  Your playlists, listening stats and downloads — with you on mobile and desktop.
-                </Text>
-
-                <View style={{ gap: 10, marginTop: 14 }}>
-                  {way(<Globe size={19} color="#000000" />, "Continue with Google", "One tap — backed up automatically", () => void handleGoogle(), true)}
-                  {way(<UserPlus size={19} color={theme.inkHi} />, "Create an account", "Pick a username and back up to the cloud", () => go("signup"))}
-                  {way(<LogIn size={19} color={theme.inkHi} />, "Sign in", "Already have a GAAN account? Pick up here", () => go("signin"))}
-                  {way(<HardDrive size={19} color={theme.inkHi} />, "Continue as guest", "Keep everything only on this device", () => go("guestname"))}
+              <View style={styles.chooseRoot}>
+                <View style={styles.heroBlock}>
+                  <Text style={[styles.heroTitle, { color: theme.inkHi }]}>Stream what&apos;s new.{"\n"}Keep what&apos;s yours.</Text>
+                  <Text style={[styles.lede, { color: theme.inkDim }]}>
+                    Your playlists, listening stats and downloads — with you on mobile and desktop.
+                  </Text>
                 </View>
 
-                {!!error && <Text style={[styles.err, { color: theme.destructiveRed }]}>{error}</Text>}
+                <View style={styles.chooseActions}>
+                  {!!error && <AuthErrorBanner message={error} />}
+
+                  <GoogleContinueButton
+                    onPress={() => void handleGoogle()}
+                    disabled={busy}
+                    tone="bright"
+                  />
+
+                  <AuthDivider label="or" />
+
+                  <Btn variant="white" size="lg" disabled={busy} onPress={() => go("signup")} style={styles.pillFull}>
+                    Create an account
+                  </Btn>
+
+                  <Pressable
+                    onPress={() => go("signin")}
+                    disabled={busy}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [
+                      styles.outlinePill,
+                      {
+                        borderColor: theme.hairlineStrongColor,
+                        backgroundColor: theme.isDark ? "rgba(255,255,255,0.04)" : "rgba(255,255,255,0.7)",
+                        opacity: busy ? 0.45 : pressed ? 0.72 : 1,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.outlinePillLabel, { color: theme.inkHi }]}>Sign in</Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => go("guestname")}
+                    disabled={busy}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [styles.guestLink, { opacity: busy ? 0.45 : pressed ? 0.6 : 1 }]}
+                  >
+                    <Text style={{ fontSize: 14, fontWeight: "600", color: theme.inkDim }}>
+                      Continue as guest
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
             )}
 
             {(screen === "signup" || screen === "signin") && (
               <View style={styles.stepBox}>
-                <Pressable onPress={() => go("choose", "back")} style={styles.backLink}>
-                  <ArrowLeft size={16} color={theme.inkDim} />
-                  <Text style={{ fontSize: 14, fontWeight: "600", color: theme.inkDim }}>Back</Text>
-                </Pressable>
+                <View style={styles.stepHeaderRow}>
+                  <Pressable onPress={() => go("choose", "back")} hitSlop={8} style={styles.backLink}>
+                    <ArrowLeft size={16} color={theme.inkDim} />
+                    <Text style={{ fontSize: 14, fontWeight: "600", color: theme.inkDim }}>Back</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => go(screen === "signup" ? "signin" : "signup")}
+                    hitSlop={8}
+                    style={styles.switchChip}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: "600", color: theme.inkDim }}>
+                      {screen === "signup" ? "Have an account? Sign in" : "New here? Sign up"}
+                    </Text>
+                  </Pressable>
+                </View>
 
                 <Text style={[styles.stepTitle, { color: theme.inkHi }]}>
                   {screen === "signup" ? "Create your account" : "Welcome back"}
@@ -358,7 +373,7 @@ export function OnboardingScreen({ initial = "choose" }: { initial?: OnboardingS
                     : "Sign in with your GAAN username to restore your library."}
                 </Text>
 
-                <View style={{ gap: 14, marginTop: 12 }}>
+                <View style={{ gap: 14, marginTop: 14 }}>
                   {screen === "signup" && (
                     <Field
                       label="Display name"
@@ -408,15 +423,14 @@ export function OnboardingScreen({ initial = "choose" }: { initial?: OnboardingS
                   )}
                 </View>
 
-                {!!error && <Text style={[styles.err, { color: theme.destructiveRed }]}>{error}</Text>}
+                {!!error && <AuthErrorBanner message={error} />}
 
-                <View style={{ gap: 10, marginTop: 18 }}>
-                  <Btn variant="white" loading={busy} onPress={() => void handleAuthSubmit()}>
+                <View style={{ gap: 12, marginTop: 20 }}>
+                  <Btn variant="white" size="lg" loading={busy} onPress={() => void handleAuthSubmit()} style={styles.pillFull}>
                     {screen === "signup" ? "Create account" : "Sign in"}
                   </Btn>
-                  <Btn variant="glass" disabled={busy} onPress={() => void handleGoogle()}>
-                    Continue with Google
-                  </Btn>
+                  <AuthDivider label="or" />
+                  <GoogleContinueButton onPress={() => void handleGoogle()} disabled={busy} />
                 </View>
               </View>
             )}
@@ -426,7 +440,7 @@ export function OnboardingScreen({ initial = "choose" }: { initial?: OnboardingS
                 <Text style={[styles.stepTitle, { color: theme.inkHi }]}>Choose a username</Text>
                 <Text style={[styles.lede, { color: theme.inkDim }]}>It&apos;s how you sign in. You can change it later.</Text>
 
-                <View style={{ gap: 14, marginTop: 12 }}>
+                <View style={{ gap: 14, marginTop: 14 }}>
                   <Field
                     label="Display name"
                     value={displayName}
@@ -448,14 +462,16 @@ export function OnboardingScreen({ initial = "choose" }: { initial?: OnboardingS
                   />
                 </View>
 
-                {!!error && <Text style={[styles.err, { color: theme.destructiveRed }]}>{error}</Text>}
+                {!!error && <AuthErrorBanner message={error} />}
 
-                <View style={{ gap: 10, marginTop: 18 }}>
+                <View style={{ gap: 10, marginTop: 20 }}>
                   <Btn
                     variant="white"
+                    size="lg"
                     loading={busy}
                     disabled={avail === "taken" || !!formatProblem || nameTooLong || username.trim().length < USERNAME_MIN}
                     onPress={() => void handlePickUsername()}
+                    style={styles.pillFull}
                   >
                     Continue
                   </Btn>
@@ -468,7 +484,7 @@ export function OnboardingScreen({ initial = "choose" }: { initial?: OnboardingS
 
             {screen === "guestname" && (
               <View style={styles.stepBox}>
-                <Pressable onPress={() => go("choose", "back")} style={styles.backLink}>
+                <Pressable onPress={() => go("choose", "back")} hitSlop={8} style={styles.backLink}>
                   <ArrowLeft size={16} color={theme.inkDim} />
                   <Text style={{ fontSize: 14, fontWeight: "600", color: theme.inkDim }}>Back</Text>
                 </Pressable>
@@ -491,10 +507,10 @@ export function OnboardingScreen({ initial = "choose" }: { initial?: OnboardingS
                   />
                 </View>
 
-                {!!error && <Text style={[styles.err, { color: theme.destructiveRed }]}>{error}</Text>}
+                {!!error && <AuthErrorBanner message={error} />}
 
-                <View style={{ gap: 10, marginTop: 18 }}>
-                  <Btn variant="white" loading={busy} onPress={() => void handleGuestStart()}>
+                <View style={{ gap: 10, marginTop: 20 }}>
+                  <Btn variant="white" size="lg" loading={busy} onPress={() => void handleGuestStart()} style={styles.pillFull}>
                     Start listening
                   </Btn>
                 </View>
@@ -510,16 +526,18 @@ export function OnboardingScreen({ initial = "choose" }: { initial?: OnboardingS
                   Your existing local library is ready on this device, or you can sign in to sync a cloud account.
                 </Text>
 
-                <View style={{ gap: 10, marginTop: 18 }}>
+                <View style={{ gap: 10, marginTop: 20 }}>
                   <Btn
                     variant="white"
+                    size="lg"
                     icon={Check}
                     loading={busy}
                     onPress={() => void handleGuestStart()}
+                    style={styles.pillFull}
                   >
                     Continue with local library
                   </Btn>
-                  <Btn variant="glass" disabled={busy} onPress={() => go("choose", "back")}>
+                  <Btn variant="glass" size="lg" disabled={busy} onPress={() => go("choose", "back")} style={styles.pillFull}>
                     Sign in to another account
                   </Btn>
                 </View>
@@ -527,7 +545,7 @@ export function OnboardingScreen({ initial = "choose" }: { initial?: OnboardingS
             )}
 
             {screen === "restoring" && (
-              <View style={[styles.stepBox, { alignItems: "center", paddingTop: 40 }]}>
+              <View style={[styles.stepBox, { alignItems: "center", paddingTop: 48 }]}>
                 <ActivityIndicator size="large" color={theme.primary} />
                 <Text style={[styles.stepTitle, { color: theme.inkHi, marginTop: 18, textAlign: "center" }]}>
                   Bringing back your music
@@ -549,12 +567,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 22,
-    paddingTop: 22,
-    paddingBottom: 42,
-    maxWidth: 480,
+    paddingHorizontal: 24,
+    paddingTop: 32,
+    paddingBottom: 28,
+    maxWidth: 460,
     width: "100%",
     alignSelf: "center",
+    flexGrow: 1,
   },
   brandLockup: {
     flexDirection: "row",
@@ -562,23 +581,42 @@ const styles = StyleSheet.create({
     gap: 10,
     marginBottom: 28,
   },
+  chooseRoot: {
+    flex: 1,
+    justifyContent: "space-between",
+  },
+  heroBlock: {
+    gap: 10,
+    paddingTop: 12,
+  },
+  chooseActions: {
+    gap: 11,
+    paddingTop: 28,
+  },
   stepBox: {
     gap: 8,
   },
+  stepHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
   heroTitle: {
-    fontSize: 32,
+    fontSize: 33,
     fontWeight: "900",
-    letterSpacing: -1,
-    lineHeight: 36,
+    letterSpacing: -1.05,
+    lineHeight: 38,
   },
   stepTitle: {
-    fontSize: 26,
+    fontSize: 27,
     fontWeight: "900",
-    letterSpacing: -0.7,
+    letterSpacing: -0.75,
+    lineHeight: 32,
   },
   lede: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 14.5,
+    lineHeight: 21,
   },
   backLink: {
     flexDirection: "row",
@@ -587,22 +625,32 @@ const styles = StyleSheet.create({
     minHeight: TOUCH_TARGET_MIN,
     alignSelf: "flex-start",
   },
-  wayCard: {
-    minHeight: 68,
-    borderRadius: RADII.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
+  switchChip: {
+    minHeight: TOUCH_TARGET_MIN,
+    justifyContent: "center",
+    paddingHorizontal: 4,
   },
-  wayIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
+  pillFull: {
+    minHeight: 50,
+  },
+  outlinePill: {
+    minHeight: 50,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 20,
+  },
+  outlinePillLabel: {
+    fontSize: 15,
+    fontWeight: "700",
+    letterSpacing: -0.1,
+  },
+  guestLink: {
+    minHeight: TOUCH_TARGET_MIN,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 4,
   },
   fieldHeader: {
     flexDirection: "row",
@@ -614,9 +662,9 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   inputWrap: {
-    minHeight: 48,
+    minHeight: 50,
     borderRadius: RADII.md,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 14,
@@ -632,10 +680,5 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     marginRight: -10,
-  },
-  err: {
-    fontSize: 13,
-    fontWeight: "600",
-    marginTop: 6,
   },
 });

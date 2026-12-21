@@ -147,7 +147,7 @@ export function FloatingTabBar() {
               accessibilityLabel={label}
               style={styles.tabItem}
             >
-              <Icon size={20} color={color} />
+              <Icon size={20} color={name === "spotify" ? "#1ED760" : color} />
               <Text style={[styles.tabLabel, { color, fontWeight: active ? "800" : "600" }]}>
                 {label}
               </Text>

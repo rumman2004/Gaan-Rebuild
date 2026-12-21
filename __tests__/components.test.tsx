@@ -2,6 +2,8 @@ import React, { createRef, type ComponentRef } from "react";
 import { AccessibilityInfo, Platform, View } from "react-native";
 import * as glassEffect from "expo-glass-effect";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { AccountModals } from "../src/components/AccountModals";
+import { SPOTIFY_GREEN } from "../src/components/BrandMark";
 import { BlurTargetContext } from "../src/components/layout/BlurTargetContext";
 import { FloatingMiniPlayer } from "../src/components/layout/FloatingMiniPlayer";
 import { FloatingTabBar } from "../src/components/layout/FloatingTabBar";
@@ -70,15 +72,18 @@ describe("RNTL Screen & Component Smoke + Interaction Tests", () => {
     expect(usePlayer.getState().playing).toBe(false);
   });
 
-  test("OnboardingScreen displays welcome options and transitions to Create account step", async () => {
+  test("OnboardingScreen displays welcome options with Google icon and transitions to Create account step", async () => {
     await render(<OnboardingScreen />);
     expect(screen.getByText("Continue with Google")).toBeTruthy();
+    expect(screen.getByTestId("google-brand-icon")).toBeTruthy();
     expect(screen.getByText("Create an account")).toBeTruthy();
     expect(screen.getByText("Sign in")).toBeTruthy();
     expect(screen.getByText("Continue as guest")).toBeTruthy();
 
     await fireEvent.press(screen.getByText("Create an account"));
     expect(screen.getByPlaceholderText("Letters, numbers, _ and @")).toBeTruthy();
+    expect(screen.getByText("Continue with Google")).toBeTruthy();
+    expect(screen.getByTestId("google-brand-icon")).toBeTruthy();
   });
 
   test("SettingsScreen renders categories and filters settings live via search input", async () => {
@@ -288,13 +293,15 @@ describe("RNTL Screen & Component Smoke + Interaction Tests", () => {
     }
   });
 
-  test("FloatingTabBar shows Explore when Spotify is disconnected and replaces it with Spotify when connected", async () => {
+  test("FloatingTabBar shows Explore when Spotify is disconnected and replaces it with green Spotify icon in dark & light themes", async () => {
     const prevSpotify = useSpotify.getState();
     const prevView = useUI.getState().view;
+    const prevTheme = useSettings.getState().theme;
 
     await act(async () => {
       useUI.setState({ settingsOpen: false, lyricsOpen: false, view: { name: "home" } });
       useSpotify.setState({ status: { connected: false } });
+      useSettings.setState({ theme: "dark" });
     });
 
     const rendered = await render(<FloatingTabBar />);
@@ -311,9 +318,17 @@ describe("RNTL Screen & Component Smoke + Interaction Tests", () => {
 
       expect(screen.queryByText("Explore")).toBeNull();
       expect(screen.getByText("Spotify")).toBeTruthy();
+      expect(screen.getByTestId("spotify-brand-icon").props.fill).toBe(SPOTIFY_GREEN);
+
+      // Spotify icon remains official green in Light theme when unselected and when active.
+      await act(async () => {
+        useSettings.setState({ theme: "light" });
+      });
+      expect(screen.getByTestId("spotify-brand-icon").props.fill).toBe(SPOTIFY_GREEN);
 
       await fireEvent.press(screen.getByLabelText("Spotify"));
       expect(useUI.getState().view).toEqual({ name: "spotify" });
+      expect(screen.getByTestId("spotify-brand-icon").props.fill).toBe(SPOTIFY_GREEN);
 
       // Tapping Spotify while inside a nested Spotify playlist returns to the root Spotify view.
       await act(async () => {
@@ -323,12 +338,29 @@ describe("RNTL Screen & Component Smoke + Interaction Tests", () => {
       expect(useUI.getState().view).toEqual({ name: "spotify" });
     } finally {
       await rendered.unmount();
+      useSettings.setState({ theme: prevTheme });
       useUI.setState({ view: prevView });
       useSpotify.setState({
         status: prevSpotify.status,
         playlists: prevSpotify.playlists,
         connecting: prevSpotify.connecting,
       });
+    }
+  });
+
+  test("AccountModals displays Google brand icon on Continue with Google CTA", async () => {
+    const prevModal = useUI.getState().accountModal;
+    await act(async () => {
+      useUI.setState({ accountModal: "signin" });
+    });
+
+    const rendered = await render(<AccountModals />);
+    try {
+      expect(screen.getByText("Continue with Google")).toBeTruthy();
+      expect(screen.getByTestId("google-brand-icon")).toBeTruthy();
+    } finally {
+      await rendered.unmount();
+      useUI.setState({ accountModal: prevModal });
     }
   });
 });
