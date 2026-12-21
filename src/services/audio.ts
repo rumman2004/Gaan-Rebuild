@@ -43,6 +43,7 @@ import {
   type PlaybackProgressEvent,
   type RemoteMediaActionEvent,
 } from "./audioBridge";
+import { downloadedFileExists } from "./downloadsOrchestrator";
 import { localTrackUrl } from "./localLibrary";
 import { localGainDb, resolveStream, retryStream } from "./musicService";
 import { createClientEventId, emitPlayEvent, emitPlayOutcome } from "./playbackEvents";
@@ -129,7 +130,9 @@ const PROGRESS_EVERY_MS = 5000;
 
 let initialized = false;
 let mainDeck: DeckId = "A";
-let appState: AppStateStatus = (AppState.currentState ?? "active") as AppStateStatus;
+let appState: AppStateStatus = (
+  AppState.currentState && AppState.currentState !== "unknown" ? AppState.currentState : "active"
+) as AppStateStatus;
 const deckPos: Record<DeckId, number> = { A: 0, B: 0 };
 const deckDur: Record<DeckId, number> = { A: 0, B: 0 };
 const deckEnded: Record<DeckId, boolean> = { A: false, B: false };
@@ -261,6 +264,33 @@ async function fetchLoudness(track: Track): Promise<void> {
   }
 }
 
+export type LocalAudioSource = { uri: string; kind: "local" | "downloaded" };
+
+/**
+ * Resolve the local file URI for either a scanned Local Music track or a finished offline
+ * download in `useLibrary.downloads`. Matches Desktop's stream-proxy lookup so playing a
+ * downloaded song from Liked Songs, Playlists, Home, Search, or queue auto-next skips
+ * network stream resolution whenever its saved file exists on disk.
+ */
+export function resolveLocalAudioSource(track: Track | null | undefined): LocalAudioSource | null {
+  if (!track) return null;
+  if (track.id.startsWith("local:")) {
+    const uri = track.localPath ?? localTrackUrl(track.id);
+    return uri ? { uri, kind: "local" } : null;
+  }
+  const dl = useLibrary.getState().downloads[track.id];
+  if (dl?.status === "done" && dl.path) {
+    if (downloadedFileExists(dl)) return { uri: dl.path, kind: "downloaded" };
+    // Saved file was removed from disk externally: ignore stale snapshot paths matching
+    // `dl.path` so playback falls back to streaming online instead of failing as missing Local Music.
+    if (!track.localPath || track.localPath === dl.path) return null;
+  }
+  if (track.localPath) {
+    return { uri: track.localPath, kind: "local" };
+  }
+  return null;
+}
+
 function levelLocal(track: Track): void {
   const db = localGainDb(track.id);
   if (db != null && Number.isFinite(db)) {
@@ -275,7 +305,7 @@ function levelLocal(track: Track): void {
 
 function prefetchLoudness(nextTrack: Track | null): void {
   if (!nextTrack) return;
-  if (nextTrack.localPath || nextTrack.id.startsWith("local:")) {
+  if (resolveLocalAudioSource(nextTrack)) {
     levelLocal(nextTrack);
   } else {
     void fetchLoudness(nextTrack);
@@ -292,7 +322,8 @@ function silenceEdges(trackId: string | undefined): { head: number; tail: number
 
 function analyse(track: Track): void {
   const edges = playbackSettings().smartFade || playbackSettings().skipSilence;
-  const needMeasure = !loudnessLufs.has(track.id) && (track.localPath || track.id.startsWith("local:"));
+  const needMeasure =
+    !loudnessLufs.has(track.id) && (!!resolveLocalAudioSource(track) || track.id.startsWith("local:"));
   if (!edges && !needMeasure) return;
   void analyseTrack(track)
     .then((a) => {
@@ -427,11 +458,11 @@ async function beginFade(nextTrack: Track, fadeMs: number): Promise<void> {
   const token = ++transitionToken;
   const stale = (): boolean => token !== transitionToken;
   try {
-    const local = !!nextTrack.localPath || nextTrack.id.startsWith("local:");
+    const local = resolveLocalAudioSource(nextTrack);
     const resolvedNext = local
       ? null
       : await resolveStream(nextTrack.id, false, STREAM_MAX_KBPS[useSettings.getState().streamingQuality]);
-    const uri = local ? nextTrack.localPath ?? localTrackUrl(nextTrack.id) : resolvedNext?.url ?? null;
+    const uri = local ? local.uri : resolvedNext?.url ?? null;
     if (!uri) throw new Error("next track has no source");
     if (local) levelLocal(nextTrack);
     else void fetchLoudness(nextTrack);
@@ -754,22 +785,29 @@ async function loadTrack(track: Track | null, autoplay: boolean): Promise<void> 
   retriedAt = -Infinity;
   pendingSeek = usePlayer.getState().position;
   usePlayer.setState({ position: 0, buffered: 0, buffering: true, error: null, duration: track.duration || 0 });
-  analyse(track);
   const promise = loadUrl(track, autoplay, false).finally(() => {
     if (loadingTask?.promise === promise) loadingTask = null;
   });
   loadingTask = { id: track.id, promise };
   await promise;
   const st = usePlayer.getState();
-  if (st.queue[st.index]?.id === track.id) prefetchLoudness(upNext(st));
+  if (st.queue[st.index]?.id === track.id) {
+    // Run native track analysis after the deck has loaded/started so codec decode
+    // doesn't contend with initial file open & playback startup.
+    if (loadedId === track.id) analyse(track);
+    prefetchLoudness(upNext(st));
+  }
 }
 
 async function loadUrl(track: Track, autoplay: boolean, forceRotate: boolean): Promise<void> {
   if (!initialized) return;
   const seq = ++loadSeq;
   try {
-    if (track.localPath || track.id.startsWith("local:")) {
-      const src = track.localPath ?? localTrackUrl(track.id);
+    const local = resolveLocalAudioSource(track);
+    const useLocal =
+      track.id.startsWith("local:") || (local !== null && !(forceRotate && local.kind === "downloaded"));
+    if (useLocal) {
+      const src = local?.uri ?? null;
       if (seq !== loadSeq) return;
       if (!src) throw new Error(LOCAL_MISSING);
       levelLocal(track);
@@ -886,7 +924,8 @@ function handleFailure(track: Track, err?: unknown, alreadyRotated = false): voi
     return;
   }
   consecutiveFailures += 1;
-  const isLocal = !!track.localPath || track.id.startsWith("local:");
+  const local = resolveLocalAudioSource(track);
+  const isLocal = local?.kind === "local" || track.id.startsWith("local:");
   const unreadable = isLocal && !(err instanceof Error && err.message === LOCAL_MISSING);
   const localGoneMsg = unreadable
     ? `Couldn't play "${shortTitle(track.title)}": GAAN can't play this file's format.`
@@ -925,6 +964,9 @@ export async function setOutputDevice(deviceId: string): Promise<boolean> {
 export function initAudioEngine(): void {
   if (initialized) return;
   initialized = true;
+  appState = (
+    AppState.currentState && AppState.currentState !== "unknown" ? AppState.currentState : "active"
+  ) as AppStateStatus;
   if (!hasNativeAudio() && typeof __DEV__ !== "undefined" && __DEV__) {
     console.warn("[GAAN] GaanAudio native module is unavailable; audio requires the Dev Client or APK build.");
   }
