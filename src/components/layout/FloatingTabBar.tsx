@@ -10,21 +10,30 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-na
 import { Compass, Library, Music2, Search as SearchIcon } from "lucide-react-native";
 import { useFloatingInsets } from "../../hooks/useFloatingInsets";
 import { useSettings } from "../../store/settings";
+import { useSpotify } from "../../store/spotify";
 import { useUI } from "../../store/ui";
 import { MOTION, RADII, SHADOWS, TOUCH_TARGET_MIN, rgbStr, useDynamicTheme, useTheme } from "../../theme";
+import { SpotifyIcon } from "../BrandMark";
 
-export type FloatingTabName = "home" | "explore" | "search" | "library";
+export type FloatingTabName = "home" | "explore" | "spotify" | "search" | "library";
 
-const TABS: {
+interface TabDef {
   name: FloatingTabName;
   label: string;
   icon: React.ComponentType<{ size?: number; color?: string }>;
-}[] = [
-  { name: "home", label: "Home", icon: Music2 },
-  { name: "explore", label: "Explore", icon: Compass },
-  { name: "search", label: "Search", icon: SearchIcon },
-  { name: "library", label: "Library", icon: Library },
-];
+}
+
+const EXPLORE_TAB: TabDef = { name: "explore", label: "Explore", icon: Compass };
+const SPOTIFY_TAB: TabDef = { name: "spotify", label: "Spotify", icon: SpotifyIcon };
+
+function buildTabs(spotifyConnected: boolean): TabDef[] {
+  return [
+    { name: "home", label: "Home", icon: Music2 },
+    spotifyConnected ? SPOTIFY_TAB : EXPLORE_TAB,
+    { name: "search", label: "Search", icon: SearchIcon },
+    { name: "library", label: "Library", icon: Library },
+  ];
+}
 
 export function FloatingTabBar() {
   const theme = useTheme();
@@ -36,21 +45,22 @@ export function FloatingTabBar() {
   const reduceMotion = useSettings((s) => s.reduceAnimation);
   const reduceDynamicBlur = useSettings((s) => s.reduceDynamicBlur);
   const liquidGlass = useSettings((s) => s.liquidGlass);
+  const spotifyConnected = useSpotify((s) => s.status.connected);
 
+  const tabs = buildTabs(spotifyConnected);
   const { tabBarBottom, tabBarHeight, keyboardVisible, nowPlayingOpen, isTablet } = useFloatingInsets();
   const [barWidth, setBarWidth] = useState(0);
 
-  const activeTab: FloatingTabName =
-    (["home", "explore", "search", "library"] as FloatingTabName[]).includes(view.name as FloatingTabName)
-      ? (view.name as FloatingTabName)
-      : view.name === "playlists"
-      ? "library"
-      : "home";
+  const activeTab: FloatingTabName = tabs.some((t) => t.name === view.name)
+    ? (view.name as FloatingTabName)
+    : view.name === "playlists"
+    ? "library"
+    : "home";
 
-  const activeIndex = Math.max(0, TABS.findIndex((t) => t.name === activeTab));
+  const activeIndex = Math.max(0, tabs.findIndex((t) => t.name === activeTab));
   const pillX = useSharedValue(0);
   const innerPad = 6;
-  const tabWidth = barWidth > innerPad * 2 ? (barWidth - innerPad * 2) / TABS.length : 0;
+  const tabWidth = barWidth > innerPad * 2 ? (barWidth - innerPad * 2) / tabs.length : 0;
 
   useEffect(() => {
     if (tabWidth <= 0) return;
@@ -121,14 +131,14 @@ export function FloatingTabBar() {
           />
         ) : null}
 
-        {TABS.map(({ name, label, icon: Icon }) => {
+        {tabs.map(({ name, label, icon: Icon }) => {
           const active = activeTab === name;
           const color = active ? dyn.accent : theme.inkDim;
           return (
             <Pressable
               key={name}
               onPress={() => {
-                if (active) return;
+                if (view.name === name && !view.param) return;
                 void Haptics.selectionAsync();
                 navigate({ name });
               }}

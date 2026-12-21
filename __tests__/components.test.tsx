@@ -4,12 +4,15 @@ import * as glassEffect from "expo-glass-effect";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { BlurTargetContext } from "../src/components/layout/BlurTargetContext";
 import { FloatingMiniPlayer } from "../src/components/layout/FloatingMiniPlayer";
+import { FloatingTabBar } from "../src/components/layout/FloatingTabBar";
 import { CollectionSleeveArt } from "../src/components/primitives";
 import { PlayerBar } from "../src/components/PlayerBar";
 import { OnboardingScreen } from "../src/screens/OnboardingScreen";
 import { SettingsScreen } from "../src/screens/SettingsScreen";
 import { SpotifyScreen } from "../src/screens/SpotifyScreen";
 import * as spotifySvc from "../src/services/spotify";
+import * as cloudSync from "../src/services/sync";
+import { useLibrary } from "../src/store/library";
 import { usePlayer } from "../src/store/player";
 import { useSession } from "../src/store/session";
 import { useSettings } from "../src/store/settings";
@@ -243,6 +246,88 @@ describe("RNTL Screen & Component Smoke + Interaction Tests", () => {
         status: prevState.status,
         playlists: prevState.playlists,
         connecting: prevState.connecting,
+      });
+    }
+  });
+
+  test("SettingsScreen backup actions trigger real restoreNow, backupNow, and syncNow", async () => {
+    const syncSpy = jest.spyOn(cloudSync, "syncNow").mockResolvedValue({ pushed: [], pulled: ["library"], merged: [] });
+    const backupSpy = jest.spyOn(cloudSync, "backupNow").mockResolvedValue();
+    const restoreSpy = jest.spyOn(cloudSync, "restoreNow").mockResolvedValue(["library"]);
+    const prevLib = useLibrary.getState();
+
+    await act(async () => {
+      useSession.setState({
+        mode: "account",
+        userId: "11111111-1111-4111-8111-111111111111",
+        username: "rumman",
+        displayName: "Rumman",
+        freshInstall: false,
+        needsUsername: false,
+        loaded: true,
+      });
+      useUI.setState({ settingsOpen: true, settingsCategory: "account" });
+    });
+
+    const rendered = await render(<SettingsScreen />);
+    try {
+      await fireEvent.press(screen.getByText("Sync now"));
+      expect(syncSpy).toHaveBeenCalledTimes(1);
+
+      await fireEvent.press(screen.getByText("Back up now"));
+      expect(backupSpy).toHaveBeenCalledTimes(1);
+
+      await fireEvent.press(screen.getByText("Restore from cloud"));
+      expect(restoreSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      await rendered.unmount();
+      syncSpy.mockRestore();
+      backupSpy.mockRestore();
+      restoreSpy.mockRestore();
+      useLibrary.setState({ liked: prevLib.liked, playlists: prevLib.playlists, history: prevLib.history });
+    }
+  });
+
+  test("FloatingTabBar shows Explore when Spotify is disconnected and replaces it with Spotify when connected", async () => {
+    const prevSpotify = useSpotify.getState();
+    const prevView = useUI.getState().view;
+
+    await act(async () => {
+      useUI.setState({ settingsOpen: false, lyricsOpen: false, view: { name: "home" } });
+      useSpotify.setState({ status: { connected: false } });
+    });
+
+    const rendered = await render(<FloatingTabBar />);
+    try {
+      expect(screen.getByText("Home")).toBeTruthy();
+      expect(screen.getByText("Explore")).toBeTruthy();
+      expect(screen.getByText("Search")).toBeTruthy();
+      expect(screen.getByText("Library")).toBeTruthy();
+      expect(screen.queryByText("Spotify")).toBeNull();
+
+      await act(async () => {
+        useSpotify.setState({ status: { connected: true, name: "Rumman" } });
+      });
+
+      expect(screen.queryByText("Explore")).toBeNull();
+      expect(screen.getByText("Spotify")).toBeTruthy();
+
+      await fireEvent.press(screen.getByLabelText("Spotify"));
+      expect(useUI.getState().view).toEqual({ name: "spotify" });
+
+      // Tapping Spotify while inside a nested Spotify playlist returns to the root Spotify view.
+      await act(async () => {
+        useUI.getState().navigate({ name: "spotify", param: "pl-123" });
+      });
+      await fireEvent.press(screen.getByLabelText("Spotify"));
+      expect(useUI.getState().view).toEqual({ name: "spotify" });
+    } finally {
+      await rendered.unmount();
+      useUI.setState({ view: prevView });
+      useSpotify.setState({
+        status: prevSpotify.status,
+        playlists: prevSpotify.playlists,
+        connecting: prevSpotify.connecting,
       });
     }
   });
