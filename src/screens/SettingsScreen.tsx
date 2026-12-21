@@ -98,6 +98,7 @@ import { useSpotify, connectSpotifyFlow } from "../store/spotify";
 import { useUI } from "../store/ui";
 import { CURRENT_APP_VERSION, DOWNLOAD_PAGE, useUpdater } from "../services/updater";
 import { backupExport, backupImport } from "../services/backup";
+import { backupNow, restoreNow, syncNow, syncStatus } from "../services/sync";
 import { resetAllAppData } from "../services/storage";
 import {
   removeAvatar,
@@ -607,9 +608,11 @@ function IdentityCard() {
           <View style={s.idNameRow}>
             <Text style={[s.idName, { color: theme.inkHi }]} numberOfLines={1}>{name}</Text>
             <StatusPill
-              active={signedIn}
+              active={signedIn && !syncStatus().lastError}
               activeLabel="Cloud synced"
-              idleLabel={session.mode === "guest" ? "On-device" : "Offline"}
+              idleLabel={
+                !signedIn ? (session.mode === "guest" ? "On-device" : "Offline") : "Sync pending"
+              }
             />
           </View>
           {signedIn && session.username ? (
@@ -807,16 +810,22 @@ function AccountPane() {
       {signedIn ? (
         <Card title="Backup">
           <SettingRow
+            icon={RefreshCw}
+            title="Sync now"
+            note={syncStatus().lastError ?? "Merge changes with your account right away"}
+            onPress={busy ? undefined : () => void run(() => syncNow(), "Synced with cloud")}
+          />
+          <SettingRow
             icon={CloudUpload}
             title="Back up now"
             note="Changes upload within seconds automatically"
-            onPress={busy ? undefined : () => void run(() => Promise.resolve(), "Backup complete")}
+            onPress={busy ? undefined : () => void run(() => backupNow(), "Backup complete")}
           />
           <SettingRow
             icon={CloudDownload}
             title="Restore from cloud"
             note="Replaces this device's copy with the cloud's"
-            onPress={busy ? undefined : () => void run(() => Promise.resolve(), "Restored from cloud")}
+            onPress={busy ? undefined : () => void run(() => restoreNow(), "Restored from cloud")}
           />
         </Card>
       ) : (

@@ -7,7 +7,7 @@ import { useLibrary } from "../store/library";
 import { useListening } from "../store/listening";
 import { useRecents } from "../store/recents";
 import { useSettings } from "../store/settings";
-import { onAuthChanged, syncDisplayName } from "./auth";
+import { authenticatedUserId, onAuthChanged, onSessionReady, setAuthForeground, syncDisplayName } from "./auth";
 import { invalidateStatsCache } from "./recs/profile";
 import * as stats from "./stats";
 import { flushAllPendingWrites, onStoreWritten } from "./storage";
@@ -46,26 +46,32 @@ export function watchSyncRestores(): () => void {
   const offWritten = onStoreWritten((name) => noteLocalWrite(name));
   stats.onStoreWrite(() => noteLocalWrite(HISTORY_STORE));
   const offRestored = onSyncRestored((info) => apply(info.stores ?? [], info.seq ?? 0));
+  const runAccountSync = (): void => {
+    void syncNow().catch(() => undefined);
+    void syncDisplayName().catch(() => undefined);
+  };
   const offAuth = onAuthChanged((info) => {
-    if (info.mode === "account") {
-      void syncNow().catch(() => undefined);
-      void syncDisplayName().catch(() => undefined);
-    }
+    if (info.mode === "account") runAccountSync();
   });
+  const offSessionReady = onSessionReady(() => {
+    runAccountSync();
+  });
+  if (authenticatedUserId()) runAccountSync();
 
   const t = setTimeout(() => {
     const s = syncStatus();
     if (s.restoreSeq && s.restoreSeq > appliedSeq) {
       apply(s.restoredStores ?? [], s.restoreSeq);
     }
-    void syncNow().catch(() => undefined);
-    void syncDisplayName().catch(() => undefined);
+    runAccountSync();
   }, 3000);
 
   const appStateSub = AppState.addEventListener("change", (next) => {
     if (next === "active") {
+      setAuthForeground(true);
       triggerFocusSync();
     } else if (next === "background" || next === "inactive") {
+      setAuthForeground(false);
       flushAllPendingWrites();
       void flushPending().catch(() => undefined);
     }
@@ -81,6 +87,7 @@ export function watchSyncRestores(): () => void {
     offWritten();
     offRestored();
     offAuth();
+    offSessionReady();
     clearTimeout(t);
     clearInterval(liveTimer);
     appStateSub.remove();

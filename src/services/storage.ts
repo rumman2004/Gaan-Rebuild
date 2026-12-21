@@ -397,6 +397,16 @@ export function flushAllPendingWrites(): void {
   for (const name of [...pendingCoalesced.keys()]) flushStore(name);
 }
 
+export function discardPendingWrite(name: string): void {
+  const t = coalescedTimers.get(name);
+  if (t) {
+    clearTimeout(t.timer);
+    coalescedTimers.delete(name);
+  }
+  pendingCoalesced.delete(name);
+  lastWritten.delete(name);
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const coalescedStorage: PersistStorage<any> = {
   getItem: async (name) => {

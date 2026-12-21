@@ -18,7 +18,11 @@ import {
   mergeSyncMeta,
   stripDeviceSettings,
 } from "../utils/syncMerge";
-import { authenticatedUserId, getSupabaseClient, sessionInfoSync } from "./auth";
+import { authenticatedUserId, ensureAuthenticatedUserId, getSupabaseClient, sessionInfoSync } from "./auth";
+
+async function liveUserId(): Promise<string | null> {
+  return authenticatedUserId() ?? (await ensureAuthenticatedUserId());
+}
 import * as stats from "./stats";
 import * as persist from "./storage";
 
@@ -55,6 +59,15 @@ interface SyncMeta {
 }
 
 let meta: SyncMeta = { stores: {} };
+let metaHydrated = false;
+
+function ensureMeta(): SyncMeta {
+  if (!metaHydrated) {
+    meta = mergeSyncMeta(loadMeta(), meta);
+    metaHydrated = true;
+  }
+  return meta;
+}
 
 function noteRestored(stores: string[]): void {
   if (stores.length === 0) return;
@@ -99,6 +112,7 @@ export function resetSyncState(userId?: string): void {
   if (retryTimer) clearTimeout(retryTimer);
   retryTimer = null;
   meta = { stores: {}, lastUserId: userId };
+  metaHydrated = true;
   lastSyncAt = null;
   lastError = null;
   restoredStores = [];
@@ -106,7 +120,7 @@ export function resetSyncState(userId?: string): void {
 }
 
 function storeMeta(name: string): StoreMeta {
-  return meta.stores[name] ?? { syncedAt: 0, changedAt: 0 };
+  return ensureMeta().stores[name] ?? { syncedAt: 0, changedAt: 0 };
 }
 
 export function isSyncedStore(name: string): boolean {
@@ -139,8 +153,9 @@ export function syncStatus(): {
 export function noteLocalWrite(name: string): void {
   if (!isSyncedStore(name)) return;
   if (sessionInfoSync().mode !== "account") return;
-  const m = storeMeta(name);
-  meta.stores[name] = { ...m, changedAt: Date.now() };
+  const current = ensureMeta();
+  const m = current.stores[name] ?? { syncedAt: 0, changedAt: 0 };
+  current.stores[name] = { ...m, changedAt: Date.now() };
   if (m.changedAt <= m.syncedAt) saveMeta();
   schedulePush(name);
 }
@@ -152,7 +167,7 @@ function schedulePush(name: string, delayMs = PUSH_DEBOUNCE_MS): void {
     name,
     setTimeout(() => {
       timers.delete(name);
-      void persist.serializeData(() => pushStore(name)).catch((err) => onSyncFailure(err, name));
+      void syncNow().catch((err) => onSyncFailure(err, name));
     }, delayMs)
   );
 }
@@ -299,13 +314,14 @@ function mergeStore(name: string, local: unknown, remote: unknown): { state: Rec
 }
 
 async function writeLocalStore(name: string, data: unknown): Promise<void> {
+  persist.discardPendingWrite(name);
   await persist.writeData(name, data, { silent: true });
   if (name === "listening-history") stats.reloadStore();
 }
 
 async function pushStore(name: string, sb?: SbClient | null, userId?: string | null): Promise<void> {
   const sbc = sb ?? getSupabaseClient();
-  const uid = userId ?? authenticatedUserId();
+  const uid = userId ?? (await liveUserId());
   if (!sbc || !uid) return;
   const data = await persist.readData(name);
   if (data == null) return;
@@ -316,7 +332,7 @@ async function pushStore(name: string, sb?: SbClient | null, userId?: string | n
   );
   if (error) throw new Error(error.message);
   const now = Date.now();
-  meta.stores[name] = { syncedAt: now, changedAt: now, remoteUpdatedAt: Date.parse(updatedAt) };
+  ensureMeta().stores[name] = { syncedAt: now, changedAt: now, remoteUpdatedAt: Date.parse(updatedAt) };
   saveMeta();
   lastSyncAt = Date.now();
   lastError = null;
@@ -330,11 +346,13 @@ async function syncNowExclusive(): Promise<{ pushed: string[]; pulled: string[];
   persist.flushAllPendingWrites();
   await persist.drainWrites();
   const sbc = getSupabaseClient();
-  const userId = authenticatedUserId();
+  const userId = await liveUserId();
   if (!sbc || !userId || syncing) return { pushed: [], pulled: [], merged: [] };
   syncing = true;
   const restored = new Set<string>();
   try {
+    ensureMeta();
+    const changedBeforeFetch = new Map(SYNCED_STORES.map((s) => [s, storeMeta(s).changedAt]));
     const { data: rows, error } = await sbc
       .from("user_data")
       .select("store_name,payload,updated_at")
@@ -342,6 +360,9 @@ async function syncNowExclusive(): Promise<{ pushed: string[]; pulled: string[];
     if (error) throw new Error("Cloud backup could not be read.");
     const validatedRows = validateCloudRows(rows, true);
     meta = mergeSyncMeta(loadMeta(), meta);
+    metaHydrated = true;
+    persist.flushAllPendingWrites();
+    await persist.drainWrites();
     if (meta.lastUserId && meta.lastUserId !== userId) {
       for (const name of SYNCED_STORES) {
         const local = await persist.readData(name);
@@ -369,13 +390,19 @@ async function syncNowExclusive(): Promise<{ pushed: string[]; pulled: string[];
     const pulled: string[] = [];
     const merged: string[] = [];
     for (const name of SYNCED_STORES) {
+      const pendingTimer = timers.get(name);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        timers.delete(name);
+      }
       if (name === stats.HISTORY_STORE) stats.flushSync();
       const local = await persist.readData(name);
       const m = storeMeta(name);
       const remoteRow = cloud.get(name);
       const remote = remoteRow ? { payload: remoteRow.payload, updatedAt: remoteRow.updatedAt } : undefined;
       const cloudHealed = remoteRow?.sanitized === true;
-      const localChanged = local != null && (m.changedAt > m.syncedAt || m.syncedAt === 0);
+      const mutatedDuringFetch = m.changedAt > (changedBeforeFetch.get(name) ?? 0);
+      const localChanged = local != null && (m.changedAt > m.syncedAt || m.syncedAt === 0 || mutatedDuringFetch);
       // Compare the cloud row with the exact version this device last saw.
       // syncedAt is local-clock metadata, so comparing it to updated_at can
       // miss changes when the two devices' clocks differ.
@@ -441,7 +468,7 @@ export function backupNow(): Promise<void> {
     persist.flushAllPendingWrites();
     await persist.drainWrites();
     const sbc = getSupabaseClient();
-    const userId = authenticatedUserId();
+    const userId = await liveUserId();
     if (!sbc || !userId) throw new Error("Sign in first.");
     for (const name of SYNCED_STORES) await pushStore(name, sbc, userId);
     lastSyncAt = Date.now();
@@ -452,8 +479,9 @@ export function backupNow(): Promise<void> {
 export function restoreNow(): Promise<string[]> {
   return persist.serializeData(async () => {
     const sbc = getSupabaseClient();
-    const userId = authenticatedUserId();
+    const userId = await liveUserId();
     if (!sbc || !userId) throw new Error("Sign in first.");
+    ensureMeta();
     const { data: rows, error } = await sbc
       .from("user_data")
       .select("store_name,payload,updated_at")
@@ -465,6 +493,11 @@ export function restoreNow(): Promise<string[]> {
       for (const row of validatedRows) {
         const name = String(row.store_name);
         if (!isSyncedStore(name)) continue;
+        const t = timers.get(name);
+        if (t) {
+          clearTimeout(t);
+          timers.delete(name);
+        }
         const local = await persist.readData(name);
         persist.writeSyncLossBackup(name, local);
         const payload = withDeviceState(name, row.payload, localDeviceState(name));
@@ -476,6 +509,7 @@ export function restoreNow(): Promise<string[]> {
       }
       saveMeta();
       lastSyncAt = Date.now();
+      lastError = null;
       return pulled;
     } finally {
       noteRestored(pulled);
@@ -493,7 +527,7 @@ export async function flushPending(): Promise<void> {
   for (const [, t] of timers) clearTimeout(t);
   timers.clear();
   try {
-    if (authenticatedUserId()) await syncNow();
+    if (await liveUserId()) await syncNow();
   } catch (err) {
     onSyncFailure(err);
   }
@@ -501,7 +535,7 @@ export async function flushPending(): Promise<void> {
 
 export async function syncIfRemoteNewer(): Promise<boolean> {
   const sbc = getSupabaseClient();
-  const userId = authenticatedUserId();
+  const userId = await liveUserId();
   if (!sbc || !userId || syncing || checkingRemote) return false;
   checkingRemote = true;
   try {
@@ -511,7 +545,7 @@ export async function syncIfRemoteNewer(): Promise<boolean> {
       .eq("user_id", userId);
     if (error || !Array.isArray(rows)) return false;
 
-    const currentMeta = mergeSyncMeta(loadMeta(), meta);
+    const currentMeta = mergeSyncMeta(loadMeta(), ensureMeta());
     const hasPendingLocal = SYNCED_STORES.some((name) => {
       const m = currentMeta.stores[name];
       return m != null && m.changedAt > m.syncedAt;

@@ -55,10 +55,28 @@ let currentSession: Session | null = null;
 let freshInstall = false;
 let carriedName: string | null = null;
 const authListeners = new Set<(info: SessionInfo) => void>();
+const sessionReadyListeners = new Set<() => void>();
+let initPromise: Promise<SessionInfo> | null = null;
+let refreshingSession: Promise<string | null> | null = null;
 
 export function onAuthChanged(cb: (info: SessionInfo) => void): () => void {
   authListeners.add(cb);
   return () => authListeners.delete(cb);
+}
+
+export function onSessionReady(cb: () => void): () => void {
+  sessionReadyListeners.add(cb);
+  return () => sessionReadyListeners.delete(cb);
+}
+
+function emitSessionReady(): void {
+  for (const cb of sessionReadyListeners) {
+    try {
+      cb();
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 function emitAuthChanged(): void {
@@ -168,32 +186,83 @@ export function sessionInfoSync(): SessionInfo {
   };
 }
 
-export async function initAuth(): Promise<SessionInfo> {
-  await readData("profile");
+function isPermanentAuthError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { status?: unknown; code?: unknown; message?: unknown };
+  const status = typeof e.status === "number" ? e.status : 0;
+  const code = typeof e.code === "string" ? e.code : "";
+  const msg = typeof e.message === "string" ? e.message : "";
+  if (status === 400 || status === 401 || status === 403) return true;
+  return /invalid_grant|refresh_token_not_found|refresh token.*not found|invalid refresh token|token has been revoked/i.test(
+    `${code} ${msg}`
+  );
+}
+
+export function setAuthForeground(active: boolean): void {
   const c = getSupabaseClient();
-  if (c) {
-    const raw = await getSecret(AUTH_SECRET_KEY);
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as { access_token?: string; refresh_token?: string };
-        if (parsed.access_token && parsed.refresh_token) {
-          if (
-            currentSession?.access_token !== parsed.access_token ||
-            currentSession?.refresh_token !== parsed.refresh_token
-          ) {
-            const { data } = await c.auth.setSession({
-              access_token: parsed.access_token,
-              refresh_token: parsed.refresh_token,
-            });
-            currentSession = data.session;
+  if (!c) return;
+  try {
+    if (active) c.auth.startAutoRefresh?.();
+    else c.auth.stopAutoRefresh?.();
+  } catch {
+    /* ignore in mocked clients */
+  }
+}
+
+export async function initAuth(): Promise<SessionInfo> {
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    await readData("profile");
+    const c = getSupabaseClient();
+    if (c) {
+      const raw = await getSecret(AUTH_SECRET_KEY);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as { access_token?: string; refresh_token?: string };
+          if (parsed.access_token && parsed.refresh_token) {
+            if (
+              currentSession?.access_token !== parsed.access_token ||
+              currentSession?.refresh_token !== parsed.refresh_token
+            ) {
+              const { data, error } = await c.auth.setSession({
+                access_token: parsed.access_token,
+                refresh_token: parsed.refresh_token,
+              });
+              if (!error && data.session) {
+                currentSession = data.session;
+                const exp = typeof data.session.expires_at === "number" ? data.session.expires_at * 1000 : 0;
+                if (exp && exp <= Date.now() + 60_000 && data.session.refresh_token && typeof c.auth.refreshSession === "function") {
+                  const refreshed = await c.auth.refreshSession({ refresh_token: data.session.refresh_token });
+                  if (!refreshed.error && refreshed.data.session) {
+                    currentSession = refreshed.data.session;
+                    await persistSession(refreshed.data.session);
+                  } else if (refreshed.error && isPermanentAuthError(refreshed.error)) {
+                    currentSession = null;
+                    await deleteSecret(AUTH_SECRET_KEY);
+                  }
+                }
+              } else if (error && isPermanentAuthError(error)) {
+                currentSession = null;
+                await deleteSecret(AUTH_SECRET_KEY);
+              }
+            }
+          }
+        } catch (err) {
+          if (err instanceof SyntaxError || isPermanentAuthError(err)) {
+            await deleteSecret(AUTH_SECRET_KEY);
           }
         }
-      } catch {
-        await deleteSecret(AUTH_SECRET_KEY);
+      }
+      if (authenticatedUserId()) {
+        setAuthForeground(true);
+        emitSessionReady();
       }
     }
-  }
-  return sessionInfoSync();
+    return sessionInfoSync();
+  })().finally(() => {
+    initPromise = null;
+  });
+  return initPromise;
 }
 
 export function authenticatedUserId(): string | null {
@@ -204,6 +273,41 @@ export function authenticatedUserId(): string | null {
   const p = readProfile();
   if (p?.mode !== "account") return null;
   return p.userId === s.user.id ? s.user.id : null;
+}
+
+/** Ensures cloud sync has a fresh, non-expired JWT (recovering after mobile background suspension). */
+export async function ensureAuthenticatedUserId(): Promise<string | null> {
+  const live = authenticatedUserId();
+  if (live) return live;
+  const p = readProfile();
+  if (p?.mode !== "account" || !p.userId) return null;
+  const c = getSupabaseClient();
+  if (!c) return null;
+
+  if (!refreshingSession) {
+    refreshingSession = (async () => {
+      try {
+        if (currentSession?.refresh_token && typeof c.auth.refreshSession === "function") {
+          const { data, error } = await c.auth.refreshSession({ refresh_token: currentSession.refresh_token });
+          if (!error && data.session) {
+            currentSession = data.session;
+            await persistSession(data.session);
+          } else if (error && isPermanentAuthError(error)) {
+            currentSession = null;
+            await deleteSecret(AUTH_SECRET_KEY);
+          }
+        } else {
+          await initAuth();
+        }
+        return authenticatedUserId();
+      } catch {
+        return authenticatedUserId();
+      } finally {
+        refreshingSession = null;
+      }
+    })();
+  }
+  return refreshingSession;
 }
 
 function nameError(message: string): Error {
