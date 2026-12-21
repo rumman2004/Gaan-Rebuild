@@ -1,8 +1,11 @@
 /**
  * Intro launch logic regression tests — Bug 4.
  * Covers: cold start plays, warm start skips, already-shown skips,
- * timer-based end, Skip tap, reduce-motion.
+ * timer-based end, reduce-motion, and no interactive buttons on intro.
  */
+import React from "react";
+import { render, screen } from "@testing-library/react-native";
+import { StartupIntro } from "../src/components/StartupIntro";
 import { detectLaunchType, shouldPlayIntro, markIntroShown, onAppStateChange, resetIntroForTesting } from "../src/services/intro";
 
 describe("intro launch logic", () => {
@@ -39,5 +42,19 @@ describe("intro launch logic", () => {
     onAppStateChange("inactive");
     expect(detectLaunchType()).toBe("cold");
     expect(shouldPlayIntro()).toBe(true);
+  });
+
+  it("renders the startup intro without any Skip button or touchable controls", async () => {
+    jest.useFakeTimers();
+    const rendered = await render(React.createElement(StartupIntro));
+    try {
+      expect(screen.queryByText(/skip/i)).toBeNull();
+      expect(screen.queryByLabelText("Skip intro")).toBeNull();
+      expect(screen.queryAllByRole("button")).toHaveLength(0);
+      expect(JSON.stringify(rendered.toJSON())).not.toContain("Skip");
+    } finally {
+      await rendered.unmount();
+      jest.useRealTimers();
+    }
   });
 });

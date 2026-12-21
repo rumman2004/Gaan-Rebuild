@@ -3,7 +3,7 @@
  * Plays intro-chime.wav asynchronously over the native bridge unless reduceAnimation is enabled.
  */
 import React, { useEffect, useRef, useState } from "react";
-import { Animated, Easing, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Animated, Easing, StyleSheet, View } from "react-native";
 import { Asset } from "expo-asset";
 import { playIntroSoundAsset } from "../services/audioBridge";
 import { useSettings } from "../store/settings";
@@ -120,17 +120,6 @@ export function StartupIntro({ onDone }: { onDone?: () => void }) {
           <BrandWordmark height={35} />
         </Animated.View>
       </View>
-      <TouchableOpacity
-        accessibilityLabel="Skip intro"
-        onPress={() => {
-          markIntroShown();
-          setVisible(false);
-          onDoneRef.current?.();
-        }}
-        style={styles.skip}
-      >
-        <Text style={styles.skipText}>Skip</Text>
-      </TouchableOpacity>
     </Animated.View>
   );
 }
@@ -155,18 +144,5 @@ const styles = StyleSheet.create({
   lockup: {
     alignItems: "center",
     gap: 16,
-  },
-  skip: {
-    position: "absolute",
-    bottom: 48,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: "rgba(0, 0, 0, 0.35)",
-  },
-  skipText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "600",
   },
 });
