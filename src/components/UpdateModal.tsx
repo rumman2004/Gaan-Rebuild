@@ -4,7 +4,7 @@ import { AlertCircle, Download, X } from "lucide-react-native";
 import { useTheme } from "../theme";
 import { useSettings } from "../store/settings";
 import { useUI } from "../store/ui";
-import { useUpdater } from "../services/updater";
+import { openLatestRelease, useUpdater } from "../services/updater";
 
 function formatBytes(n: number): string {
   if (!n) return "Size unavailable";
@@ -38,7 +38,7 @@ export function UpdateModal() {
   const theme = useTheme();
   const reduceMotion = useSettings((s) => s.reduceAnimation);
   const nowPlayingOpen = useUI((s) => s.nowPlayingOpen);
-  const { status, update, error, progress, downloadedBytes, checkForUpdates, updateNow, skipThisVersion, later, cancelDownload } = useUpdater();
+  const { status, update, error, progress, downloadedBytes, updateNow, skipThisVersion, later, cancelDownload } = useUpdater();
   const visible = !!update && !nowPlayingOpen && ["available", "downloading", "error"].includes(status);
   const downloading = status === "downloading";
   const date = update?.publishedAt ? new Date(update.publishedAt).toLocaleDateString() : "";
@@ -64,10 +64,10 @@ export function UpdateModal() {
           {downloading ? <>
             <Pressable onPress={() => void cancelDownload()} style={[s.secondary, { borderColor: theme.hairlineStrongColor }]}><Text style={{ color: theme.inkHi, fontWeight: "700" }}>Cancel</Text></Pressable>
           </> : <>
-            {!!error && <Pressable onPress={() => void checkForUpdates(true)} style={[s.secondary, { borderColor: theme.hairlineStrongColor }]}><Text style={{ color: theme.inkHi, fontWeight: "700" }}>Retry</Text></Pressable>}
+            {!!error && <Pressable onPress={() => void openLatestRelease()} style={[s.secondary, { borderColor: theme.hairlineStrongColor }]}><Text style={{ color: theme.inkHi, fontWeight: "700" }}>Open in browser</Text></Pressable>}
             <Pressable onPress={later} style={[s.secondary, { borderColor: theme.hairlineStrongColor }]}><Text style={{ color: theme.inkHi, fontWeight: "700" }}>Later</Text></Pressable>
             <Pressable onPress={() => void skipThisVersion()} style={s.textButton}><Text style={{ color: theme.inkDim, fontWeight: "700" }}>Skip this version</Text></Pressable>
-            <Pressable onPress={() => void updateNow().catch(() => undefined)} style={[s.primary, { backgroundColor: theme.primary }]}><Download size={16} color={theme.onPrimary} /><Text style={{ color: theme.onPrimary, fontWeight: "800" }}>Update now</Text></Pressable>
+            <Pressable onPress={() => void updateNow().catch(() => undefined)} style={[s.primary, { backgroundColor: theme.primary }]}><Download size={16} color={theme.onPrimary} /><Text style={{ color: theme.onPrimary, fontWeight: "800" }}>{error ? "Try again" : "Update now"}</Text></Pressable>
           </>}
         </View>
       </View>

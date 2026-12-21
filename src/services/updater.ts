@@ -1,19 +1,23 @@
 import { AppState, Platform } from "react-native";
 import Constants from "expo-constants";
-import * as Crypto from "expo-crypto";
-import * as FileSystem from "expo-file-system/legacy";
+import { DownloadTask, File, FileMode, Paths } from "expo-file-system";
+import * as FileSystemLegacy from "expo-file-system/legacy";
 import * as IntentLauncher from "expo-intent-launcher";
 import * as Sharing from "expo-sharing";
 import * as Linking from "expo-linking";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
 import pkg from "../../package.json";
+import { createSha256 } from "../utils/crypto";
+import { installApkNative, sha256FileNative } from "./audioBridge";
 
 const API_LATEST = "https://api.github.com/repos/rumman2004/Gaan-Rebuild/releases/latest";
 export const DOWNLOAD_PAGE = "https://github.com/rumman2004/Gaan-Rebuild/releases/latest";
 const SKIP_KEY = "gaan:update:skip-version";
 const LAST_CHECK_KEY = "gaan:update:last-check";
 const CHECK_INTERVAL = 6 * 60 * 60 * 1000;
+const ANDROID_PACKAGE = Constants.expoConfig?.android?.package || "com.gaan.music";
+const SHA256_CHUNK_BYTES = 262_144;
 export const CURRENT_APP_VERSION = String(pkg.version || Constants.expoConfig?.version || "0.0");
 
 export interface UpdateInfo {
@@ -43,9 +47,11 @@ interface UpdaterState {
   cancelDownload(): Promise<void>;
 }
 
-let downloadTask: FileSystem.DownloadResumable | null = null;
+let activeTask: DownloadTask | null = null;
+let activeAbort: AbortController | null = null;
+let activePartFile: File | null = null;
+let cancelRequested = false;
 let initialized = false;
-let activeDownloadUri: string | null = null;
 let inFlightCheck: Promise<void> | null = null;
 
 export function compareVersions(left: string, right: string): number | null {
@@ -122,13 +128,78 @@ async function fetchRelease(): Promise<UpdateInfo | null> {
   };
 }
 
-async function sha256File(uri: string): Promise<string> {
-  const base64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
-  const binary = globalThis.atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  const digest = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, bytes);
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+/**
+ * Computes lowercase SHA-256 hex for a local file without loading the entire APK/IPA
+ * as Base64 into JS memory (prevents OOM crashes on 80-120 MB release packages).
+ */
+export async function sha256File(uri: string): Promise<string> {
+  const nativeDigest = await sha256FileNative(uri);
+  if (nativeDigest && /^[a-f\d]{64}$/i.test(nativeDigest)) {
+    return nativeDigest.toLowerCase();
+  }
+  const file = new File(uri);
+  const hasher = createSha256();
+  if (typeof file.open === "function") {
+    const handle = file.open(FileMode.ReadOnly);
+    try {
+      while (true) {
+        const chunk = await handle.readBytes(SHA256_CHUNK_BYTES);
+        if (!chunk || chunk.length === 0) break;
+        hasher.update(chunk);
+      }
+      return hasher.digestHex();
+    } finally {
+      handle.close();
+    }
+  }
+  const bytes = await file.bytes();
+  hasher.update(bytes);
+  return hasher.digestHex();
+}
+
+async function hasVerifiedCachedUpdate(file: File, update: UpdateInfo): Promise<boolean> {
+  try {
+    if (!file.exists) return false;
+    const size = file.size ?? 0;
+    if (size <= 0 || (update.sizeBytes > 0 && size !== update.sizeBytes)) return false;
+    const digest = await sha256File(file.uri);
+    return digest === update.sha256;
+  } catch {
+    return false;
+  }
+}
+
+async function installAndroidUpdate(fileUri: string): Promise<void> {
+  const nativeResult = await installApkNative(fileUri);
+  if (nativeResult) {
+    if (nativeResult.status === "launched") return;
+    if (nativeResult.status === "needs_permission") {
+      throw new Error("Allow GAAN to install unknown apps in Android settings, then tap Update now again.");
+    }
+    throw new Error(nativeResult.message || "Android could not open the package installer.");
+  }
+
+  // Fallback when running updated JS over an older native binary without `installApkNative`.
+  const contentUri = await FileSystemLegacy.getContentUriAsync(fileUri);
+  try {
+    // FLAG_GRANT_READ_URI_PERMISSION (1) only; do not combine FLAG_ACTIVITY_NEW_TASK with
+    // ExpoIntentLauncher's startActivityForResult or Android immediately cancels the result.
+    await IntentLauncher.startActivityAsync("android.intent.action.VIEW", {
+      data: contentUri,
+      type: "application/vnd.android.package-archive",
+      flags: 1,
+    });
+  } catch {
+    try {
+      await IntentLauncher.startActivityAsync("android.settings.MANAGE_UNKNOWN_APP_SOURCES", {
+        data: `package:${ANDROID_PACKAGE}`,
+      });
+      throw new Error("Allow GAAN to install unknown apps in Android settings, then tap Update now again.");
+    } catch (permissionError) {
+      if (permissionError instanceof Error && permissionError.message.includes("Allow GAAN")) throw permissionError;
+      throw new Error("Android could not open the package installer. Try downloading in browser.");
+    }
+  }
 }
 
 async function check(set: (state: Partial<UpdaterState>) => void, get: () => UpdaterState, force: boolean): Promise<void> {
@@ -151,6 +222,15 @@ async function check(set: (state: Partial<UpdaterState>) => void, get: () => Upd
     else set({ status: "available", update, error: null });
   } catch (error) {
     set({ status: "error", error: error instanceof Error ? error.message : "Could not check for updates." });
+  }
+}
+
+function deleteQuietly(file: File | null | undefined): void {
+  if (!file) return;
+  try {
+    if (file.exists) file.delete();
+  } catch {
+    /* ignore cleanup errors */
   }
 }
 
@@ -180,68 +260,107 @@ export const useUpdater = create<UpdaterState>((set, get) => ({
   updateNow: async () => {
     const update = get().update;
     if (!update) return;
-    const dir = FileSystem.cacheDirectory;
-    if (!dir) throw new Error("App cache storage is unavailable.");
-    const uri = `${dir}${update.assetName}`;
-    activeDownloadUri = uri;
+    if (activeTask || get().status === "downloading") return;
+
+    const destFile = new File(Paths.cache, update.assetName);
+    const partFile = new File(Paths.cache, `${update.assetName}.part`);
+    let pendingPartFile: File | null = partFile;
+    cancelRequested = false;
+    activePartFile = partFile;
     set({ status: "downloading", progress: 0, downloadedBytes: 0, error: null });
+
     try {
-      downloadTask = FileSystem.createDownloadResumable(update.downloadUrl, uri, {}, (event) => {
-        const downloadedBytes = event.totalBytesWritten;
-        const progress = event.totalBytesExpectedToWrite > 0
-          ? Math.min(1, downloadedBytes / event.totalBytesExpectedToWrite)
-          : 0;
-        set({ progress, downloadedBytes });
-      });
-      const result = await downloadTask.downloadAsync();
-      downloadTask = null;
-      if (!result?.uri) throw new Error("The download did not produce a file.");
-      const actual = await sha256File(result.uri);
-      if (actual !== update.sha256) {
-        await FileSystem.deleteAsync(result.uri, { idempotent: true });
-        throw new Error("SHA-256 verification failed. The downloaded file was deleted.");
-      }
-      if (Platform.OS === "android") {
-        const contentUri = await FileSystem.getContentUriAsync(result.uri);
-        try {
-          await IntentLauncher.startActivityAsync("android.intent.action.VIEW", {
-            data: contentUri,
-            type: "application/vnd.android.package-archive",
-            flags: 268435457,
-          });
-        } catch {
-          try {
-            await IntentLauncher.startActivityAsync("android.settings.MANAGE_UNKNOWN_APP_SOURCES", { data: "package:com.gaan.music" });
-            throw new Error("Allow GAAN to install unknown apps in Android settings, then tap Update now again.");
-          } catch (permissionError) {
-            if (permissionError instanceof Error && permissionError.message.includes("Allow GAAN")) throw permissionError;
-            await Linking.openURL(update.downloadUrl).catch(() => undefined);
-            throw new Error("Android could not open the package installer. Open the downloaded APK from Files.");
-          }
-        }
-      } else if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(result.uri, { mimeType: "application/octet-stream", dialogTitle: "Send GAAN IPA to your sideloading app" });
+      // Reuse an already downloaded & verified package (e.g. after returning from Android settings).
+      if (await hasVerifiedCachedUpdate(destFile, update)) {
+        const readySize = destFile.size ?? update.sizeBytes;
+        pendingPartFile = null;
+        set({ progress: 1, downloadedBytes: readySize });
       } else {
-        throw new Error("The iOS share sheet is unavailable. Open the release asset in Safari instead.");
+        deleteQuietly(destFile);
+        deleteQuietly(partFile);
+
+        const ctrl = new AbortController();
+        activeAbort = ctrl;
+        const task = new DownloadTask(update.downloadUrl, partFile, {
+          signal: ctrl.signal,
+          onProgress: ({ bytesWritten, totalBytes }) => {
+            const expected = totalBytes > 0 ? totalBytes : update.sizeBytes;
+            const progress = expected > 0 ? Math.min(1, bytesWritten / expected) : 0;
+            set({ progress, downloadedBytes: bytesWritten });
+          },
+        });
+        activeTask = task;
+
+        const completedFile = await task.downloadAsync();
+        activeTask = null;
+        activeAbort = null;
+
+        if (cancelRequested) {
+          deleteQuietly(partFile);
+          set({ status: "available", progress: 0, downloadedBytes: 0, error: null });
+          return;
+        }
+        if (!completedFile || !partFile.exists || (partFile.size ?? 0) <= 0) {
+          throw new Error("The download did not produce a valid file.");
+        }
+
+        const actual = await sha256File(partFile.uri);
+        if (actual !== update.sha256) {
+          deleteQuietly(partFile);
+          throw new Error("SHA-256 verification failed. The downloaded file was deleted.");
+        }
+
+        deleteQuietly(destFile);
+        await partFile.move(destFile);
+        pendingPartFile = null;
       }
-      set({ status: "idle" });
-      activeDownloadUri = null;
+      activePartFile = null;
+
+      if (Platform.OS === "android") {
+        await installAndroidUpdate(destFile.uri);
+      } else if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(destFile.uri, {
+          mimeType: "application/octet-stream",
+          dialogTitle: "Send GAAN IPA to your sideloading app",
+        });
+      } else {
+        throw new Error("The iOS share sheet is unavailable. Open the release in your browser instead.");
+      }
+
+      set({ status: "idle", error: null });
     } catch (error) {
-      downloadTask = null;
-      activeDownloadUri = null;
-      if (!(error instanceof Error && error.message.includes("SHA-256 verification failed"))) {
-        await Linking.openURL(update.downloadUrl).catch(() => undefined);
+      const wasCancelled = cancelRequested;
+      activeTask = null;
+      activeAbort = null;
+      deleteQuietly(pendingPartFile);
+      activePartFile = null;
+      cancelRequested = false;
+
+      if (wasCancelled) {
+        set({ status: "available", progress: 0, downloadedBytes: 0, error: null });
+        return;
       }
-      set({ status: "error", error: error instanceof Error ? error.message : "Could not download the update." });
+
+      set({
+        status: "error",
+        error: error instanceof Error ? error.message : "Could not download the update.",
+      });
       throw error;
     }
   },
   cancelDownload: async () => {
-    await downloadTask?.pauseAsync().catch(() => undefined);
-    downloadTask = null;
-    if (activeDownloadUri) await FileSystem.deleteAsync(activeDownloadUri, { idempotent: true }).catch(() => undefined);
-    activeDownloadUri = null;
-    set({ status: "available", progress: 0, downloadedBytes: 0 });
+    cancelRequested = true;
+    activeAbort?.abort();
+    try {
+      activeTask?.cancel();
+    } catch {
+      /* ignore cancel race */
+    }
+    activeTask = null;
+    activeAbort = null;
+    deleteQuietly(activePartFile);
+    activePartFile = null;
+    set({ status: "available", progress: 0, downloadedBytes: 0, error: null });
   },
 }));
 
@@ -271,5 +390,5 @@ function setSkipped(skippedVersion: string | null): void {
 
 export function openLatestRelease(): Promise<void> {
   const update = useUpdater.getState().update;
-  return update ? import("expo-linking").then(({ openURL }) => openURL(update.downloadUrl).then(() => undefined)) : Promise.resolve();
+  return Linking.openURL(update?.downloadUrl || DOWNLOAD_PAGE).then(() => undefined);
 }

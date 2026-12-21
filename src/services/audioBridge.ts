@@ -60,6 +60,11 @@ export interface NativeTrackAnalysis {
   outro: { bpm: number; at: number } | null;
 }
 
+export interface ApkInstallResult {
+  status: "launched" | "needs_permission" | "error";
+  message?: string;
+}
+
 interface GaanAudioNativeModule {
   load(deck: string, uri: string, headers: Record<string, string>, startSec: number): Promise<void>;
   play(deck: string): Promise<void>;
@@ -81,6 +86,8 @@ interface GaanAudioNativeModule {
   playToneBurst?(assetUri: string): Promise<void>;
   sampleImageRgba?(uri: string, size: number): Promise<string | null>;
   analyzeTrackUri?(uri: string, headers: Record<string, string>, durationSec: number): Promise<NativeTrackAnalysis | null>;
+  sha256File?(uri: string): Promise<string | null>;
+  installApk?(uri: string): Promise<ApkInstallResult | null>;
   addListener?(eventName: string, listener: (event: any) => void): { remove: () => void };
 }
 
@@ -234,6 +241,27 @@ export async function analyzeTrackNative(
     return await native.analyzeTrackUri(uri, headers, durationSec);
   } catch {
     return null;
+  }
+}
+
+export async function sha256FileNative(uri: string): Promise<string | null> {
+  if (!native?.sha256File) return null;
+  try {
+    return await native.sha256File(uri);
+  } catch {
+    return null;
+  }
+}
+
+export async function installApkNative(uri: string): Promise<ApkInstallResult | null> {
+  if (!native?.installApk) return null;
+  try {
+    return await native.installApk(uri);
+  } catch (err) {
+    return {
+      status: "error",
+      message: err instanceof Error ? err.message : "Could not launch the Android package installer.",
+    };
   }
 }
 

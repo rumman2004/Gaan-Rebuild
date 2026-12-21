@@ -16,10 +16,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Base64
 import android.webkit.CookieManager
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -45,7 +47,9 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileInputStream
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.pow
@@ -299,6 +303,14 @@ class GaanAudioModule : Module() {
     AsyncFunction("analyzeTrackUri") { uri: String, headers: Map<String, String>, durationSec: Double ->
       val ctx = appContext.reactContext ?: return@AsyncFunction null
       GaanAudioAnalyzer.analyzeUri(ctx, uri, headers, durationSec)
+    }
+
+    AsyncFunction("sha256File") { uri: String ->
+      sha256FileNative(uri)
+    }
+
+    AsyncFunction("installApk") { uri: String ->
+      installApkNative(uri)
     }
   }
 
@@ -679,5 +691,80 @@ class GaanAudioModule : Module() {
       rgba[off + 3] = ((p ushr 24) and 0xFF).toByte()
     }
     return Base64.encodeToString(rgba, Base64.NO_WRAP)
+  }
+
+  private fun sha256FileNative(uriStr: String): String? {
+    val ctx = appContext.reactContext ?: return null
+    return try {
+      val input = when {
+        uriStr.startsWith("content://") -> ctx.contentResolver.openInputStream(Uri.parse(uriStr))
+        uriStr.startsWith("file://") -> {
+          val path = Uri.parse(uriStr).path ?: return null
+          FileInputStream(File(path))
+        }
+        else -> FileInputStream(File(uriStr))
+      } ?: return null
+      input.use { stream ->
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(65536)
+        while (true) {
+          val n = stream.read(buf)
+          if (n <= 0) break
+          digest.update(buf, 0, n)
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+      }
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private fun installApkNative(uriStr: String): Map<String, String> {
+    val ctx = appContext.reactContext ?: return mapOf("status" to "error", "message" to "App context unavailable.")
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
+      return try {
+        val permIntent = Intent(
+          Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+          Uri.parse("package:${ctx.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = appContext.currentActivity
+        if (activity != null) {
+          activity.startActivity(permIntent)
+        } else {
+          ctx.startActivity(permIntent)
+        }
+        mapOf("status" to "needs_permission")
+      } catch (t: Throwable) {
+        mapOf("status" to "error", "message" to (t.message ?: "Could not open install permission settings."))
+      }
+    }
+
+    return try {
+      val contentUri = if (uriStr.startsWith("content://")) {
+        Uri.parse(uriStr)
+      } else {
+        val path = if (uriStr.startsWith("file://")) Uri.parse(uriStr).path else uriStr
+        val file = path?.let { File(it) }
+        if (file == null || !file.exists() || !file.isFile || file.length() <= 0L) {
+          return mapOf("status" to "error", "message" to "Downloaded APK file is missing.")
+        }
+        FileProvider.getUriForFile(ctx, "${ctx.packageName}.FileSystemFileProvider", file)
+      }
+
+      val installIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(contentUri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      val activity = appContext.currentActivity
+      if (activity != null) {
+        activity.startActivity(installIntent)
+      } else {
+        ctx.startActivity(installIntent)
+      }
+      mapOf("status" to "launched")
+    } catch (t: Throwable) {
+      mapOf("status" to "error", "message" to (t.message ?: "Could not launch the Android package installer."))
+    }
   }
 }

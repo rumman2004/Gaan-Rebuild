@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import AudioToolbox
 import CoreGraphics
+import CryptoKit
 import ExpoModulesCore
 import Foundation
 import MediaPlayer
@@ -241,6 +242,10 @@ public class GaanAudioModule: Module {
     AsyncFunction("analyzeTrackUri") { (uri: String, headers: [String: String], durationSec: Double) async -> [String: Any?]? in
       guard let url = self.urlFromString(uri) else { return nil }
       return await GaanAudioAnalyzer.analyze(url: url, headers: headers, durationHintSec: durationSec)
+    }
+
+    AsyncFunction("sha256File") { (uri: String) -> String? in
+      return self.sha256FileNative(uriStr: uri)
     }
   }
 
@@ -618,6 +623,19 @@ public class GaanAudioModule: Module {
     ) else { return nil }
     ctx.draw(cgImg, in: CGRect(x: 0, y: 0, width: size, height: size))
     return Data(rgba).base64EncodedString()
+  }
+
+  private func sha256FileNative(uriStr: String) -> String? {
+    guard let url = urlFromString(uriStr),
+          let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    defer { try? handle.close() }
+    var hasher = SHA256()
+    while true {
+      guard let chunk = try? handle.read(upToCount: 65536) else { return nil }
+      if chunk.isEmpty { break }
+      hasher.update(data: chunk)
+    }
+    return hasher.finalize().map { String(format: "%02x", $0) }.joined()
   }
 
   private func cleanup() {

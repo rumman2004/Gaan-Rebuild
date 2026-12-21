@@ -153,85 +153,127 @@ const SHA256_K = new Uint32Array([
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 
-export function sha256Bytes(data: Uint8Array): Uint8Array {
-  const len = data.length;
-  const bitLen = len * 8;
-  const paddedLen = Math.ceil((len + 9) / 64) * 64;
-  const buf = new Uint8Array(paddedLen);
-  buf.set(data);
-  buf[len] = 0x80;
-  const view = new DataView(buf.buffer);
-  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
-  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
-
-  let h0 = 0x6a09e667;
-  let h1 = 0xbb67ae85;
-  let h2 = 0x3c6ef372;
-  let h3 = 0xa54ff53a;
-  let h4 = 0x510e527f;
-  let h5 = 0x9b05688c;
-  let h6 = 0x1f83d9ab;
-  let h7 = 0x5be0cd19;
-
-  const w = new Uint32Array(64);
+function compressSha256Block(
+  state: Uint32Array,
+  w: Uint32Array,
+  block: Uint8Array,
+  offset: number
+): void {
   const rotr = (v: number, n: number): number => ((v >>> n) | (v << (32 - n))) >>> 0;
-
-  for (let off = 0; off < paddedLen; off += 64) {
-    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4, false);
-    for (let i = 16; i < 64; i++) {
-      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
-      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
-    }
-
-    let a = h0;
-    let b = h1;
-    let c = h2;
-    let d = h3;
-    let e = h4;
-    let f = h5;
-    let g = h6;
-    let h = h7;
-
-    for (let i = 0; i < 64; i++) {
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (S0 + maj) >>> 0;
-
-      h = g;
-      g = f;
-      f = e;
-      e = (d + temp1) >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (temp1 + temp2) >>> 0;
-    }
-
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
-    h5 = (h5 + f) >>> 0;
-    h6 = (h6 + g) >>> 0;
-    h7 = (h7 + h) >>> 0;
+  for (let i = 0; i < 16; i++) {
+    const p = offset + i * 4;
+    w[i] = ((block[p] << 24) | (block[p + 1] << 16) | (block[p + 2] << 8) | block[p + 3]) >>> 0;
+  }
+  for (let i = 16; i < 64; i++) {
+    const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+    const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+    w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
   }
 
-  const out = new Uint8Array(32);
-  const ov = new DataView(out.buffer);
-  ov.setUint32(0, h0, false);
-  ov.setUint32(4, h1, false);
-  ov.setUint32(8, h2, false);
-  ov.setUint32(12, h3, false);
-  ov.setUint32(16, h4, false);
-  ov.setUint32(20, h5, false);
-  ov.setUint32(24, h6, false);
-  ov.setUint32(28, h7, false);
-  return out;
+  let a = state[0];
+  let b = state[1];
+  let c = state[2];
+  let d = state[3];
+  let e = state[4];
+  let f = state[5];
+  let g = state[6];
+  let h = state[7];
+
+  for (let i = 0; i < 64; i++) {
+    const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+    const ch = (e & f) ^ (~e & g);
+    const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+    const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+    const maj = (a & b) ^ (a & c) ^ (b & c);
+    const temp2 = (S0 + maj) >>> 0;
+
+    h = g;
+    g = f;
+    f = e;
+    e = (d + temp1) >>> 0;
+    d = c;
+    c = b;
+    b = a;
+    a = (temp1 + temp2) >>> 0;
+  }
+
+  state[0] = (state[0] + a) >>> 0;
+  state[1] = (state[1] + b) >>> 0;
+  state[2] = (state[2] + c) >>> 0;
+  state[3] = (state[3] + d) >>> 0;
+  state[4] = (state[4] + e) >>> 0;
+  state[5] = (state[5] + f) >>> 0;
+  state[6] = (state[6] + g) >>> 0;
+  state[7] = (state[7] + h) >>> 0;
+}
+
+/** Incremental SHA-256 hasher so large files can be hashed chunk-by-chunk with constant memory. */
+export function createSha256(): {
+  update(chunk: Uint8Array): void;
+  digest(): Uint8Array;
+  digestHex(): string;
+} {
+  const state = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
+  const w = new Uint32Array(64);
+  const block = new Uint8Array(64);
+  let blockLen = 0;
+  let totalBytes = 0;
+
+  return {
+    update(chunk: Uint8Array) {
+      let pos = 0;
+      totalBytes += chunk.length;
+      if (blockLen > 0) {
+        const take = Math.min(64 - blockLen, chunk.length);
+        block.set(chunk.subarray(0, take), blockLen);
+        blockLen += take;
+        pos += take;
+        if (blockLen === 64) {
+          compressSha256Block(state, w, block, 0);
+          blockLen = 0;
+        }
+      }
+      while (pos + 64 <= chunk.length) {
+        compressSha256Block(state, w, chunk, pos);
+        pos += 64;
+      }
+      if (pos < chunk.length) {
+        block.set(chunk.subarray(pos), 0);
+        blockLen = chunk.length - pos;
+      }
+    },
+    digest() {
+      const bitLen = totalBytes * 8;
+      const tail = new Uint8Array(blockLen < 56 ? 64 : 128);
+      tail.set(block.subarray(0, blockLen));
+      tail[blockLen] = 0x80;
+      const tv = new DataView(tail.buffer);
+      tv.setUint32(tail.length - 8, Math.floor(bitLen / 0x100000000), false);
+      tv.setUint32(tail.length - 4, bitLen >>> 0, false);
+      compressSha256Block(state, w, tail, 0);
+      if (tail.length === 128) compressSha256Block(state, w, tail, 64);
+
+      const out = new Uint8Array(32);
+      const ov = new DataView(out.buffer);
+      for (let i = 0; i < 8; i++) ov.setUint32(i * 4, state[i], false);
+      return out;
+    },
+    digestHex() {
+      const bytes = this.digest();
+      let hex = "";
+      for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, "0");
+      return hex;
+    },
+  };
+}
+
+export function sha256Bytes(data: Uint8Array): Uint8Array {
+  const hasher = createSha256();
+  hasher.update(data);
+  return hasher.digest();
 }
 
 function hmac(hashFn: (d: Uint8Array) => Uint8Array, key: Uint8Array, msg: Uint8Array): Uint8Array {
