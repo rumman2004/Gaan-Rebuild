@@ -253,6 +253,7 @@ jobs:
           name: gaan-android
           path: |
             dist/Gaan*
+            dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
 
