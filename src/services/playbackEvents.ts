@@ -5,6 +5,7 @@
  */
 import type { Track } from "../types";
 import * as stats from "./stats";
+import { onDiscordPlaybackEvent } from "./discord";
 
 export type PlayEventType = "start" | "pause" | "resume" | "stop" | "progress";
 
@@ -112,12 +113,17 @@ export function emitPlayEvent(
   deltaMs = 0
 ): void {
   try {
+    onDiscordPlaybackEvent(type, track, _positionSec);
     stats.initStats();
     if (type === "start" && track?.id) {
+      stats.flushSync();
       stats.noteTrackStart(track.id);
     }
-    if (track?.id && deltaMs > 0 && deltaMs < 30_000) {
+    if (track?.id && !track.episode && deltaMs > 0 && deltaMs < 30_000) {
       stats.recordListening(track, deltaMs);
+    }
+    if (type === "stop" || type === "pause") {
+      stats.flushSync();
     }
   } catch {
     /* never let telemetry break playback */

@@ -16,6 +16,7 @@ import { ReplayStoryCard } from "../components/ReplayStoryCard";
 import { Artwork, Btn, EmptyState, Pills } from "../components/primitives";
 import { useFloatingInsets } from "../hooks/useFloatingInsets";
 import * as statsSvc from "../services/stats";
+import { useSyncRevision } from "../services/syncRestore";
 import { peekArtistMeta, resolveArtistMeta } from "../store/artistMeta";
 import { useJournal } from "../store/journal";
 import { useLibrary } from "../store/library";
@@ -35,6 +36,7 @@ import {
   fmtHours,
   isoDay,
   journalReplay,
+  mergeWeeklyReplay,
   peakHour,
   periodRange,
   streaks,
@@ -140,6 +142,7 @@ export function ReplayScreen() {
   const [selectedDayTip, setSelectedDayTip] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [savingCard, setSavingCard] = useState(false);
+  const statsVersion = useSyncRevision((s) => s.statsVersion);
   const cardRef = useRef<ViewShotRef>(null);
 
   useEffect(() => {
@@ -147,22 +150,30 @@ export function ReplayScreen() {
     setSelectedDayTip(null);
   }, [period]);
 
-  const statsSummary = useMemo<ReplayData | null>(() => {
-    if (period === "week") return journalReplay(journal, Date.now());
+  const allTimeSummary = useMemo<ReplayData | null>(() => {
     try {
+      statsSvc.initStats();
+      return statsSvc.summary("all");
+    } catch {
+      return null;
+    }
+  }, [statsVersion]);
+
+  const statsSummary = useMemo<ReplayData | null>(() => {
+    if (period === "week") {
+      return mergeWeeklyReplay(journalReplay(journal, Date.now()), allTimeSummary, Date.now());
+    }
+    try {
+      statsSvc.initStats();
       return statsSvc.summary(period);
     } catch {
       return null;
     }
-  }, [period, journal]);
+  }, [period, journal, allTimeSummary, statsVersion]);
 
   const allTimeDays = useMemo(() => {
-    try {
-      return statsSvc.summary("all").days;
-    } catch {
-      return statsSummary?.days ?? [];
-    }
-  }, [statsSummary]);
+    return allTimeSummary?.days ?? statsSummary?.days ?? [];
+  }, [allTimeSummary, statsSummary]);
 
   const creditedArtists = useMemo(() => creditArtists(statsSummary?.artists ?? []), [statsSummary]);
 

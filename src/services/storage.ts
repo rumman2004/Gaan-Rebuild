@@ -9,6 +9,7 @@ import { SYNCED_STORES } from "../utils/config";
 import { sha256Bytes, utf8Encode, uuidV4 } from "../utils/crypto";
 import { stripRemovedAiSettingsFromEnvelope } from "../utils/settingsPrivacy";
 import { DEVICE_SETTINGS_FIELDS } from "../utils/syncMerge";
+import { setSecret } from "./secure";
 
 const DATA_DIR_NAME = "gaan-data";
 
@@ -340,6 +341,7 @@ export async function resetAllAppData(): Promise<void> {
     } catch {
       /* ignore */
     }
+    await setSecret("discord_token", "").catch(() => undefined);
     owner = "guest";
   } finally {
     resetting = false;

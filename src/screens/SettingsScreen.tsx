@@ -95,6 +95,8 @@ import {
 import { useSession, shownName } from "../store/session";
 import { useLibrary } from "../store/library";
 import { useSpotify, connectSpotifyFlow } from "../store/spotify";
+import { useDiscord, GAAN_ICON_URL as DISCORD_GAAN_ICON_URL, type DiscordImageOption } from "../services/discord";
+import { usePlayer } from "../store/player";
 import { useUI } from "../store/ui";
 import { CURRENT_APP_VERSION, DOWNLOAD_PAGE, useUpdater } from "../services/updater";
 import { backupExport, backupImport } from "../services/backup";
@@ -142,7 +144,7 @@ const CATEGORIES: {
     label: "Account",
     icon: UserRound,
     lede: "Your name, your backup and the services you've connected",
-    keywords: ["profile", "name", "username", "backup", "cloud", "spotify", "devices", "sync", "sign out", "handoff"],
+    keywords: ["profile", "name", "username", "backup", "cloud", "spotify", "discord", "rich presence", "devices", "sync", "sign out", "handoff"],
   },
   {
     id: "playback",
@@ -866,6 +868,8 @@ function AccountPane() {
         />
       </Card>
 
+      <DiscordRichPresenceCard />
+
       {signedIn && (
         <Card title="Session">
           <SettingRow
@@ -878,6 +882,179 @@ function AccountPane() {
         </Card>
       )}
     </>
+  );
+}
+
+const DISCORD_IMAGE_ORDER: readonly DiscordImageOption[] = ["song_art", "gaan_logo", "custom_url", "none"];
+const DISCORD_IMAGE_LABEL: Record<DiscordImageOption, string> = {
+  song_art: "Album artwork",
+  gaan_logo: "Gaan logo",
+  custom_url: "Custom URL",
+  none: "None",
+};
+
+function DiscordRichPresenceCard() {
+  const theme = useTheme();
+  const { config, accountConnected, gatewayConnected, connecting, profile, lastError, updateConfig, connect, disconnect, refresh } =
+    useDiscord();
+  const track = usePlayer((st) => (st.index >= 0 ? st.queue[st.index] : undefined));
+  const playing = usePlayer((st) => st.playing);
+
+  const accountTitle = accountConnected
+    ? profile?.displayName || (profile?.username ? `@${profile.username}` : "Discord account connected")
+    : "Connect Discord account";
+  const accountNote = accountConnected
+    ? gatewayConnected
+      ? "Discord Gateway active — live listening status enabled"
+      : lastError || "Reconnecting to Discord Gateway…"
+    : connecting
+      ? "Finish signing in inside the Discord window"
+      : "Show what you're listening to on Discord with GAAN branding";
+
+  const previewLargeUrl =
+    config.largeImageType === "none"
+      ? ""
+      : config.largeImageType === "gaan_logo"
+        ? DISCORD_GAAN_ICON_URL
+        : config.largeImageType === "custom_url"
+          ? config.largeImageCustomUrl.trim() || DISCORD_GAAN_ICON_URL
+          : track?.thumb || DISCORD_GAAN_ICON_URL;
+  const previewSmallUrl =
+    config.smallImageType === "none"
+      ? ""
+      : config.smallImageType === "gaan_logo"
+        ? DISCORD_GAAN_ICON_URL
+        : config.smallImageType === "custom_url"
+          ? config.smallImageCustomUrl.trim() || DISCORD_GAAN_ICON_URL
+          : track?.thumb || DISCORD_GAAN_ICON_URL;
+
+  return (
+    <Card
+      title="Discord Rich Presence"
+      badge={<StatusPill active={accountConnected && gatewayConnected} activeLabel="Live" idleLabel={accountConnected ? "Offline" : "Not linked"} />}
+      note="Keeps your Discord session encrypted in device secure storage and never uploads it."
+    >
+      <SettingRow
+        icon={UserRound}
+        title={accountTitle}
+        note={accountNote}
+        onPress={accountConnected ? undefined : () => void connect()}
+        right={
+          accountConnected ? (
+            <View style={s.discordActionsRow}>
+              <Pressable
+                onPress={() => void refresh()}
+                style={[s.idBtn, { backgroundColor: theme.panel, borderColor: theme.hairlineColor }]}
+              >
+                <Text style={[s.idBtnLabel, { color: theme.inkHi }]}>Refresh</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void disconnect()}
+                style={[s.idBtn, { backgroundColor: `${theme.destructiveRed}1A`, borderColor: `${theme.destructiveRed}44` }]}
+              >
+                <Text style={[s.idBtnLabel, { color: theme.destructiveRed }]}>Disconnect</Text>
+              </Pressable>
+            </View>
+          ) : undefined
+        }
+      />
+      <Divider />
+      <ToggleRow
+        icon={Sparkles}
+        title="Enable Rich Presence"
+        note="Update your Discord Listening status as songs play"
+        value={config.enabled}
+        disabled={!accountConnected}
+        onValueChange={(enabled) => void updateConfig({ enabled })}
+      />
+      <Divider />
+      <ToggleRow
+        icon={CirclePlay}
+        title="Show when paused"
+        note="Keep Discord status visible when playback pauses"
+        value={config.showWhenPaused}
+        disabled={!accountConnected || !config.enabled}
+        onValueChange={(showWhenPaused) => void updateConfig({ showWhenPaused })}
+      />
+      <Divider />
+      <ChoiceRow
+        icon={ImageIcon}
+        title="Large image"
+        note="Main artwork slot in Discord status"
+        value={config.largeImageType}
+        options={DISCORD_IMAGE_ORDER}
+        labels={DISCORD_IMAGE_LABEL}
+        onChange={(largeImageType) => void updateConfig({ largeImageType })}
+      />
+      {config.largeImageType === "custom_url" ? (
+        <View style={s.discordCustomUrlWrap}>
+          <TextInput
+            value={config.largeImageCustomUrl}
+            onChangeText={(largeImageCustomUrl) => void updateConfig({ largeImageCustomUrl })}
+            placeholder="https://example.com/cover.png"
+            placeholderTextColor={theme.inkFaint}
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={[
+              s.keyInput,
+              { color: theme.inkHi, backgroundColor: theme.panel, borderColor: theme.hairlineColor },
+            ]}
+          />
+        </View>
+      ) : null}
+      <Divider />
+      <ChoiceRow
+        icon={ImageIcon}
+        title="Small badge"
+        note="Corner icon shown over the artwork"
+        value={config.smallImageType}
+        options={DISCORD_IMAGE_ORDER}
+        labels={DISCORD_IMAGE_LABEL}
+        onChange={(smallImageType) => void updateConfig({ smallImageType })}
+      />
+      <Divider />
+      <ToggleRow
+        icon={ExternalLink}
+        title='Show "Go to Gaan" button'
+        note="Adds a link to gaan.website on your Discord card"
+        value={config.button2Enabled}
+        disabled={!accountConnected || !config.enabled}
+        onValueChange={(button2Enabled) => void updateConfig({ button2Enabled })}
+      />
+      <Divider />
+      <View style={s.discordPreviewCard}>
+        <Text style={[s.discordPreviewHeader, { color: theme.inkDim }]}>Listening to Gaan · Preview</Text>
+        <View style={s.discordPreviewBody}>
+          <View style={s.discordPreviewArtWrap}>
+            {previewLargeUrl ? (
+              <Image source={{ uri: previewLargeUrl }} style={[s.discordPreviewArt, { backgroundColor: theme.panel }]} contentFit="cover" />
+            ) : (
+              <View style={[s.discordPreviewArt, { backgroundColor: theme.panel }]}>
+                <Text style={[s.rowTitle, { color: theme.inkHi }]}>G</Text>
+              </View>
+            )}
+            {previewSmallUrl ? (
+              <Image
+                source={{ uri: previewSmallUrl }}
+                style={[s.discordPreviewBadge, { borderColor: theme.surface, backgroundColor: theme.surface }]}
+                contentFit="cover"
+              />
+            ) : null}
+          </View>
+          <View style={s.rowText}>
+            <Text style={[s.rowTitle, { color: theme.inkHi }]} numberOfLines={1}>
+              {track?.title || "Yellow"}
+            </Text>
+            <Text style={[s.rowNote, { color: theme.inkDim }]} numberOfLines={1}>
+              {(track?.artist || "Coldplay") + (track && !playing ? " (Paused)" : "")}
+            </Text>
+            <Text style={[s.rowNote, { color: theme.inkFaint }]} numberOfLines={1}>
+              {track?.album || "on Gaan"}
+            </Text>
+          </View>
+        </View>
+      </View>
+    </Card>
   );
 }
 
@@ -1772,6 +1949,14 @@ const s = StyleSheet.create({
   aboutBlock:               { alignItems: "center", paddingVertical: 26, marginBottom: 20, gap: 6, borderRadius: RADII.xl, borderWidth: StyleSheet.hairlineWidth },
   aboutVersion:             { fontSize: 14, fontWeight: "600", marginTop: 8 },
   aboutLicense:             { fontSize: 12, marginTop: 2 },
+  discordPreviewCard:       { padding: 14, gap: 10 },
+  discordPreviewHeader:     { fontSize: 10, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.7 },
+  discordPreviewBody:       { flexDirection: "row", alignItems: "center", gap: 12 },
+  discordPreviewArtWrap:    { width: 52, height: 52, position: "relative" },
+  discordPreviewArt:        { width: 52, height: 52, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  discordPreviewBadge:      { position: "absolute", right: -3, bottom: -3, width: 20, height: 20, borderRadius: 10, borderWidth: 2 },
+  discordCustomUrlWrap:     { paddingHorizontal: 14, paddingBottom: 12 },
+  discordActionsRow:        { flexDirection: "row", alignItems: "center", gap: 8 },
   searchResultRow:          { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 13, minHeight: TOUCH_TARGET_MIN },
   emptyText:                { fontSize: 14, textAlign: "center", marginTop: 40 },
 });

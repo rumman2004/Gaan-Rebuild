@@ -5,6 +5,7 @@ import {
   creditNames,
   fmtHours,
   journalReplay,
+  mergeWeeklyReplay,
   peakHour,
   streaks,
   vividRgb,
@@ -128,5 +129,56 @@ describe("replayFormat & format", () => {
       new Set(["mumford & sons"])
     );
     expect(credited.map((a) => a.name)).toEqual(["Daddy Yankee", "Luis Fonsi", "Mumford & Sons"]);
+  });
+
+  test("mergeWeeklyReplay combines local 7-day journal with synced stats without double-counting", () => {
+    const now = new Date(2026, 10, 5, 15, 0).getTime();
+    const song = (id: string, artist: string) => ({ id, title: `Song ${id}`, artist, duration: 200, thumb: `t/${id}` });
+    const localWeek = journalReplay(
+      [
+        { track: song("local1", "Artist A"), at: new Date(2026, 10, 5, 12, 0).getTime(), heard: 180, out: "done" },
+        { track: song("shared1", "Artist B"), at: new Date(2026, 10, 4, 18, 0).getTime(), heard: 120, out: "done" },
+      ],
+      now
+    );
+    const statsAll = {
+      totalMs: 9_000_000,
+      plays: 30,
+      tracks: [
+        { id: "local1", title: "Song local1", artist: "Artist A", thumb: "", ms: 180_000, plays: 1, lastAt: new Date(2026, 10, 5, 12, 0).getTime() },
+        { id: "shared1", title: "Song shared1", artist: "Artist B", thumb: "t/shared1", ms: 300_000, plays: 2, lastAt: new Date(2026, 10, 5, 13, 0).getTime() },
+        { id: "android1", title: "Android Track", artist: "Artist C", thumb: "t/and1", ms: 240_000, plays: 2, lastAt: new Date(2026, 10, 3, 20, 0).getTime() },
+        { id: "old1", title: "Old Track", artist: "Artist Old", thumb: "", ms: 5_000_000, plays: 20, lastAt: new Date(2026, 9, 10, 10, 0).getTime() },
+      ],
+      artists: [
+        { name: "Artist A", ms: 180_000, plays: 1 },
+        { name: "Artist B", ms: 300_000, plays: 2 },
+        { name: "Artist C", thumb: "t/artist-c", ms: 240_000, plays: 2 },
+      ],
+      albums: [],
+      hours: new Array(24).fill(0),
+      days: [
+        { date: "2026-10-10", ms: 5_000_000 },
+        { date: "2026-11-03", ms: 240_000 },
+        { date: "2026-11-04", ms: 120_000 },
+        { date: "2026-11-05", ms: 360_000 },
+      ],
+      period: "all",
+      months: ["2026-10", "2026-11"],
+    };
+
+    const merged = mergeWeeklyReplay(localWeek, statsAll, now);
+    expect(merged.totalMs).toBe(720_000);
+    expect(merged.tracks.map((t) => [t.id, t.ms, t.plays])).toEqual([
+      ["shared1", 300_000, 2],
+      ["android1", 240_000, 2],
+      ["local1", 180_000, 1],
+    ]);
+    expect(merged.plays).toBe(5);
+    expect(merged.artists.map((a) => [a.name, a.ms])).toEqual([
+      ["Artist B", 300_000],
+      ["Artist C", 240_000],
+      ["Artist A", 180_000],
+    ]);
   });
 });

@@ -126,7 +126,7 @@ const LOCAL_MISSING = "local file missing";
 const LUFS_MAX = 400;
 const LEVEL_GLIDE_MS = 2000;
 const PP_RAMP_MS = 150;
-const PROGRESS_EVERY_MS = 5000;
+const PROGRESS_EVERY_MS = 10_000;
 
 let initialized = false;
 let mainDeck: DeckId = "A";
@@ -1177,6 +1177,7 @@ export function initAudioEngine(): void {
       deckPos[mainDeck] = state.position;
       pendingSeekSync = { deck: mainDeck, target: state.position, at: nowMs() };
       void seekNativeDeck(mainDeck, state.position);
+      if (cur) emitPlayEvent("progress", cur, state.position, (accum?.playedMs ?? 0) / 1000, 0);
       const edges = silenceEdges(cur?.id);
       if (edges && edges.tail > 0.05 && state.playing) armSilenceTail(edges.tail);
       updateMediaSession(cur, state.playing, state.position);

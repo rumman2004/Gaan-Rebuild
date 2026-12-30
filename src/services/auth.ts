@@ -56,6 +56,7 @@ let freshInstall = false;
 let carriedName: string | null = null;
 const authListeners = new Set<(info: SessionInfo) => void>();
 const sessionReadyListeners = new Set<() => void>();
+const tokenListeners = new Set<(event: string, session: Session | null) => void>();
 let initPromise: Promise<SessionInfo> | null = null;
 let refreshingSession: Promise<string | null> | null = null;
 
@@ -67,6 +68,25 @@ export function onAuthChanged(cb: (info: SessionInfo) => void): () => void {
 export function onSessionReady(cb: () => void): () => void {
   sessionReadyListeners.add(cb);
   return () => sessionReadyListeners.delete(cb);
+}
+
+export function onAuthTokenEvent(cb: (event: string, session: Session | null) => void): () => void {
+  tokenListeners.add(cb);
+  return () => tokenListeners.delete(cb);
+}
+
+export function getAccessToken(): string | null {
+  return currentSession?.access_token ?? null;
+}
+
+function emitTokenEvent(event: string, session: Session | null): void {
+  for (const cb of tokenListeners) {
+    try {
+      cb(event, session);
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 function emitSessionReady(): void {
@@ -105,9 +125,18 @@ export function getSupabaseClient(): SupabaseClient | null {
       flowType: "pkce",
     },
   });
-  client.auth.onAuthStateChange((_event, session) => {
+  client.auth.onAuthStateChange((event, session) => {
     currentSession = session;
     void persistSession(session);
+    const token = session?.access_token;
+    if (token) {
+      queueMicrotask(() => {
+        void client?.realtime?.setAuth?.(token)?.catch?.(() => undefined);
+      });
+    }
+    if (event === "TOKEN_REFRESHED" || event === "SIGNED_IN" || event === "SIGNED_OUT") {
+      queueMicrotask(() => emitTokenEvent(event, session));
+    }
   });
   return client;
 }
@@ -254,6 +283,8 @@ export async function initAuth(): Promise<SessionInfo> {
         }
       }
       if (authenticatedUserId()) {
+        const token = currentSession?.access_token;
+        if (token) void c.realtime?.setAuth?.(token)?.catch?.(() => undefined);
         setAuthForeground(true);
         emitSessionReady();
       }
@@ -292,6 +323,9 @@ export async function ensureAuthenticatedUserId(): Promise<string | null> {
           if (!error && data.session) {
             currentSession = data.session;
             await persistSession(data.session);
+            if (data.session.access_token) {
+              void c.realtime?.setAuth?.(data.session.access_token)?.catch?.(() => undefined);
+            }
           } else if (error && isPermanentAuthError(error)) {
             currentSession = null;
             await deleteSecret(AUTH_SECRET_KEY);

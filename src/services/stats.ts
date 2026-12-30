@@ -78,7 +78,9 @@ const PLAY_CEILING_MS = 4 * 60 * 1000;
 export const KEEP_MONTHS = 36;
 const MAX_TRACKS = 600;
 const MAX_NAMES = 400;
-const FLUSH_EVERY_MS = 5000;
+const FLUSH_EVERY_MS = 15_000;
+
+export type StatsWriteReason = "periodic" | "explicit";
 
 /** Cloud rows are capped at 8 MiB; keep a margin for envelope overhead. */
 export const SYNC_BUDGET_BYTES = 6 * 1024 * 1024;
@@ -192,16 +194,16 @@ function markDirty(): void { dirty = true; }
  * it flows through no IPC write handler — so without this hook its changes
  * would upload once on sign-in and then never again.
  */
-let notifyWrite: (() => void) | null = null;
+let notifyWrite: ((reason: StatsWriteReason) => void) | null = null;
 
 /** Wire the sync engine (main.ts) so Replay changes schedule a cloud push. */
-export function onStoreWrite(fn: () => void): void {
+export function onStoreWrite(fn: (reason?: StatsWriteReason) => void): void {
   notifyWrite = fn;
 }
 
-function storeWritten(): void {
+function storeWritten(reason: StatsWriteReason): void {
   try {
-    notifyWrite?.();
+    notifyWrite?.(reason);
   } catch {
     /* a broken listener must never break recording */
   }
@@ -219,17 +221,17 @@ async function flush(): Promise<void> {
   if (!ready || !dirty) return;
   pruneOldBuckets();
   dirty = false;
-  await writeStore();
+  await writeStore("periodic");
 }
 
 /**
  * Write the whole bucket set. One file per flush (not per month) keeps the
  * store self-consistent: a partial write can never leave months half-applied.
  */
-async function writeStore(): Promise<void> {
+async function writeStore(reason: StatsWriteReason = "periodic"): Promise<void> {
   try {
     await persist.writeData(HISTORY_STORE, envelopePayload());
-    storeWritten();
+    storeWritten(reason);
   } catch (err) {
     console.warn("[GAAN] stats flush failed:", err instanceof Error ? err.message : err);
   }
@@ -408,9 +410,13 @@ export function summary(period: ReplayPeriod): ReplaySummary {
 
 /** Synchronous persist for shutdown paths: `before-quit` cannot await. */
 export function flushSync(): void {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
   if (!ready || !dirty) return;
   dirty = false;
-  void writeStore();
+  void writeStore("explicit");
 }
 
 /** Trim one bucket to the retention caps (lowest-listened entries go first). */
@@ -449,7 +455,7 @@ export function importAll(buckets: MonthBucket[]): void {
   }
   pruneOldBuckets();
   dirty = true;
-  void writeStore();
+  void writeStore("explicit");
 }
 
 /**

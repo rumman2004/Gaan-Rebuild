@@ -12,6 +12,7 @@ import { useListening, type SkipEntry } from "../../store/listening";
 import { usePlayer } from "../../store/player";
 import { useRecents } from "../../store/recents";
 import { useUI } from "../../store/ui";
+import { useSyncRevision } from "../../store/syncRevision";
 import type { Track } from "../../types";
 import { dayBucket } from "../../utils/seeded";
 import {
@@ -88,10 +89,12 @@ export function invalidateStatsCache(): void {
 export function useStats(): StatsPair | null {
   const listenVersion = useListening((s) => s.version);
   const reloadNonce = useUI((s) => s.homeReloadNonce);
+  const statsVersion = useSyncRevision((s) => s.statsVersion);
   const playingId = usePlayer((s) => s.queue[s.index]?.id ?? "");
   const [stats, setStats] = useState<StatsPair | null>(statsCache);
   const prevPlayingId = useRef(playingId);
   const prevNonce = useRef(reloadNonce);
+  const prevStatsVersion = useRef(statsVersion);
 
   useEffect(() => {
     let alive = true;
@@ -99,10 +102,12 @@ export function useStats(): StatsPair | null {
     prevPlayingId.current = playingId;
     const manualReload = reloadNonce !== prevNonce.current;
     prevNonce.current = reloadNonce;
+    const remoteRestored = statsVersion !== prevStatsVersion.current;
+    prevStatsVersion.current = statsVersion;
 
-    const forced = manualReload || trackChanged;
+    const forced = manualReload || trackChanged || remoteRestored;
     const cacheAge = statsCache === null ? Infinity : Date.now() - statsCache.at;
-    const delay = manualReload ? 0 : trackChanged ? 5_000 : cacheAge >= STATS_TTL_MS ? 0 : 15_000;
+    const delay = manualReload || remoteRestored ? 0 : trackChanged ? 3_000 : cacheAge >= STATS_TTL_MS ? 0 : 15_000;
     const timer = setTimeout(() => {
       void loadStats(forced).then((s) => {
         if (alive) setStats(s);
@@ -118,7 +123,7 @@ export function useStats(): StatsPair | null {
       clearTimeout(timer);
       clearInterval(clock);
     };
-  }, [listenVersion, playingId, reloadNonce]);
+  }, [listenVersion, playingId, reloadNonce, statsVersion]);
 
   return stats;
 }

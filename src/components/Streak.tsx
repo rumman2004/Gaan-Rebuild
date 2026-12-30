@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Animated, AppState, Pressable, Text, View } from "react-native";
 import Svg, { Ellipse, Path } from "react-native-svg";
 import * as stats from "../services/stats";
+import { useSyncRevision } from "../services/syncRestore";
 import { usePlayer } from "../store/player";
 import { useSettings } from "../store/settings";
 import { useUI } from "../store/ui";
@@ -60,6 +61,7 @@ export function FireMark({ lit, size = 22 }: { lit: boolean; size?: number }) {
 
 export function useStreak(): { current: number; best: number } | null {
   const listeningNow = usePlayer((s) => s.playing && !s.queue[s.index]?.episode);
+  const statsVersion = useSyncRevision((s) => s.statsVersion);
   const [days, setDays] = useState<{ date: string; ms: number }[] | null>(null);
   const [tick, setTick] = useState(0);
 
@@ -70,7 +72,7 @@ export function useStreak(): { current: number; best: number } | null {
     } catch {
       /* ignore */
     }
-  }, [listeningNow, tick]);
+  }, [listeningNow, tick, statsVersion]);
 
   useEffect(() => {
     const sub = AppState.addEventListener("change", (s) => {

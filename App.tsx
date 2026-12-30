@@ -44,6 +44,7 @@ import { Toasts } from "./src/components/Toasts";
 import { StartupIntro } from "./src/components/StartupIntro";
 import { PoTokenHost } from "./src/components/PoTokenHost";
 import { SpotifyLoginWebView } from "./src/components/SpotifyLoginWebView";
+import { DiscordLoginWebView } from "./src/components/DiscordLoginWebView";
 
 import { useSession, watchSession } from "./src/store/session";
 import { useHardwareKeyboard } from "./src/hooks/useHardwareKeyboard";
@@ -52,6 +53,7 @@ import { onAppStateChange } from "./src/services/intro";
 /* services */
 import { initializeOwner } from "./src/services/storage";
 import { watchSpotify } from "./src/store/spotify";
+import { initDiscord, onDiscordAppStateChange } from "./src/services/discord";
 import { listenForDownloadProgress } from "./src/services/downloadsOrchestrator";
 import { listenForRooms, handleRoomInviteCode } from "./src/services/roomsController";
 import { watchSyncRestores } from "./src/services/syncRestore";
@@ -165,6 +167,7 @@ function useBootstrap(onReady: () => void, onFatal: (message: string) => void) {
         // 2. Session & Spotify reactors
         const unSession = watchSession();
         const unSpotify  = watchSpotify();
+        void initDiscord();
         if (typeof unSession === "function") cleanups.push(unSession);
         if (typeof unSpotify  === "function") cleanups.push(unSpotify);
 
@@ -278,6 +281,7 @@ function Inner() {
       {/* Hidden utility layers */}
       <PoTokenHost />
       <SpotifyLoginWebView />
+      <DiscordLoginWebView />
 
       {/* Main content — gated behind session load + onboarding */}
       {booted ? (
@@ -312,6 +316,7 @@ export default function App() {
   useEffect(() => {
     const sub = AppState.addEventListener("change", (next) => {
       onAppStateChange(next);
+      onDiscordAppStateChange(next);
     });
     return () => sub.remove();
   }, []);
