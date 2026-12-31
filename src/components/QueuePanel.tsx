@@ -297,7 +297,17 @@ export function QueuePanel({
           );
         case "recent-clear":
           return (
-            <View style={{ alignItems: "flex-end", marginBottom: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+              <Pressable
+                onPress={() => {
+                  onClose?.();
+                  useUI.getState().navigate({ name: "history" });
+                }}
+                hitSlop={8}
+                style={styles.clearBtn}
+              >
+                <Text style={{ fontSize: 12.5, fontWeight: "700", color: theme.accent }}>Open full History</Text>
+              </Pressable>
               <Pressable onPress={confirmClearHistory} hitSlop={8} style={styles.clearBtn}>
                 <Trash2 size={14} color={theme.inkDim} />
                 <Text style={{ fontSize: 12.5, fontWeight: "600", color: theme.inkDim }}>Clear history</Text>

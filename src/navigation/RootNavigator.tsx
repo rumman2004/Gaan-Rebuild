@@ -44,6 +44,7 @@ import { PodcastScreen }         from "../screens/PodcastScreen";
 import { DownloadsScreen }       from "../screens/DownloadsScreen";
 import { LocalMusicScreen }      from "../screens/LocalMusicScreen";
 import { ReplayScreen }          from "../screens/ReplayScreen";
+import { HistoryScreen }         from "../screens/HistoryScreen";
 import { SettingsScreen }        from "../screens/SettingsScreen";
 import type { View as NavView, ViewName } from "../store/ui";
 
@@ -67,6 +68,7 @@ function ActiveScreen({ view }: { view: NavView }) {
     case "downloads": return <DownloadsScreen />;
     case "local":     return <LocalMusicScreen />;
     case "replay":    return <ReplayScreen />;
+    case "history":   return <HistoryScreen />;
     case "spotify":   return view.param ? <MatchedPlaylistScreen key={view.param} spotifyId={view.param} /> : <SpotifyScreen />;
     case "podcasts":  return <PodcastsScreen />;
     case "podcast":   return view.param ? <PodcastScreen id={view.param} /> : null;

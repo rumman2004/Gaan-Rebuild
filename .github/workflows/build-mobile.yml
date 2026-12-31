@@ -382,13 +382,19 @@ jobs:
           sha256sum Gaan-Android-${{ needs.verify.outputs.version }}.apk Gaan-Android-${{ needs.verify.outputs.version }}-arm64-v8a.apk Gaan-IOS-${{ needs.verify.outputs.version }}.ipa > SHA256SUMS.txt
 
       - name: Attach assets to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          generate_release_notes: true
-          files: release-assets/*
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          assets=(release-assets/*)
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber --repo "$GH_REPO"
+          else
+            gh release create "$TAG" "${assets[@]}" --title "Last update of 2026" --generate-notes --repo "$GH_REPO"
+          fi
 
       - name: Verify published release assets
         env:

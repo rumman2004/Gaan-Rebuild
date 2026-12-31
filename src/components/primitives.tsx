@@ -98,6 +98,12 @@ export function CollectionSleeveArt({
             <Rect x={15.6} y={8} width={4.2} height={12} rx={2.1} />
           </G>
         )}
+        {kind === "history" && (
+          <G fill="none" stroke="#fff" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+            <Circle cx={12} cy={12} r={8.2} />
+            <Path d="M12 7.8V12l3 1.8" />
+          </G>
+        )}
         {kind === "downloads" && (
           <G fill="none" stroke="#fff" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round">
             <Path d="M12 3.8v10.4" />

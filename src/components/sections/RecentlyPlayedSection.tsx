@@ -44,7 +44,7 @@ export function RecentlyPlayedSection() {
       <SectionHeader
         title="Recently played"
         subtitle={current && !playing ? `Resume ${current.title}` : "Jump back to your last listens"}
-        onSeeAll={() => navigate({ name: "library" })}
+        onSeeAll={() => navigate({ name: "history" })}
       />
       <HorizontalShelf
         data={items}

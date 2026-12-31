@@ -39,6 +39,7 @@ export function LibraryScreen() {
   const { contentBottomPadding } = useFloatingInsets();
 
   const liked = useLibrary((s) => s.liked);
+  const history = useLibrary((s) => s.history);
   const playlists = useLibrary((s) => s.playlists);
   const folders = useLibrary((s) => s.folders);
   const followedArtists = useLibrary((s) => s.followedArtists);
@@ -152,6 +153,14 @@ export function LibraryScreen() {
             "Your listening insights & wrapped stats",
             <CollectionSleeveArt kind="replay" size={50} radius={10} />,
             () => navigate({ name: "replay" })
+          )}
+          {quickRow(
+            "history",
+            "History",
+            history.length ? `${plural(history.length, "song", "songs")} · Synced across devices` : "Songs you play on any device",
+            <CollectionSleeveArt kind="history" size={50} radius={10} />,
+            () => navigate({ name: "history" }),
+            history.length ? () => usePlayer.getState().playQueue(history, 0, "__history__") : undefined
           )}
           {quickRow(
             "spotify",

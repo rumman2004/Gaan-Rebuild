@@ -21,6 +21,7 @@ export type ViewName =
   | "downloads"
   | "local"
   | "replay"
+  | "history"
   | "spotify"
   | "podcasts"
   | "podcast";

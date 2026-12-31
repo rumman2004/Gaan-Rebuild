@@ -2,7 +2,7 @@
  * Collection sleeves (Liked Songs, Replay, Downloads, Local Music) — ported from SOURCE src/lib/libraryCovers.ts.
  * Provides both canonical SVG data URIs and React Native LinearGradient/mark definitions.
  */
-export type CollectionSleeveKind = "liked" | "spotify-liked" | "replay" | "downloads" | "local";
+export type CollectionSleeveKind = "liked" | "spotify-liked" | "replay" | "history" | "downloads" | "local";
 
 export interface CollectionSleeveSpec {
   key: CollectionSleeveKind;
@@ -26,6 +26,11 @@ export const SLEEVE_SPECS: Record<CollectionSleeveKind, CollectionSleeveSpec> = 
     stops: ["#E0135A", "#F77B7B", "#FFDDB0"],
     sentinel: "sleeve://replay",
   },
+  history: {
+    key: "history",
+    stops: ["#312E81", "#6366F1", "#C4B5FD"],
+    sentinel: "sleeve://history",
+  },
   downloads: {
     key: "downloads",
     stops: ["#1238E6", "#3D8BF2", "#CDE9FF"],
@@ -41,6 +46,7 @@ export const SLEEVE_SPECS: Record<CollectionSleeveKind, CollectionSleeveSpec> = 
 export const LIKED_COVER = SLEEVE_SPECS.liked.sentinel;
 export const SPOTIFY_LIKED_COVER = SLEEVE_SPECS["spotify-liked"].sentinel;
 export const REPLAY_COVER = SLEEVE_SPECS.replay.sentinel;
+export const HISTORY_COVER = SLEEVE_SPECS.history.sentinel;
 export const DOWNLOADS_COVER = SLEEVE_SPECS.downloads.sentinel;
 export const LOCAL_COVER = SLEEVE_SPECS.local.sentinel;
 
@@ -49,6 +55,7 @@ export function sleeveKindFromSrc(src: string | null | undefined): CollectionSle
   if (src === LIKED_COVER) return "liked";
   if (src === SPOTIFY_LIKED_COVER) return "spotify-liked";
   if (src === REPLAY_COVER) return "replay";
+  if (src === HISTORY_COVER) return "history";
   if (src === DOWNLOADS_COVER) return "downloads";
   if (src === LOCAL_COVER) return "local";
   return null;
